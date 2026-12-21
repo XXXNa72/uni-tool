@@ -1,0 +1,58 @@
+#ifndef UNI_TOOL_SRC_FEATURES_CONSTANTS_CONSTANTS_H_
+#define UNI_TOOL_SRC_FEATURES_CONSTANTS_CONSTANTS_H_
+
+#include "core/core.h"
+#include <QImage>
+#include <QString>
+#include <QRect>
+#include <atomic>
+
+class QPainter;
+namespace chu::constants {
+// Gameplay and the results screen share the upper-right TRACK panel.
+// All rectangles are in the 1920 x 1080 MATE 2.50 coordinate system.
+inline const QRect selectionArea(70, 350, 1780, 424),
+    trackArea(1360, 36, 495, 138);
+struct Label {
+  QRect box;
+  QString text;
+  int songId, difficulty;
+  int light;
+};
+using Labels = std::vector<Label>;
+class Index {
+  using Signature = std::array<uint8_t, 8 * 6 * 3>;
+
+ public:
+  struct TrackState {
+    Signature cover{};
+    int difficulty = -1;
+    std::optional<Label> level;
+    bool visible() const { return difficulty >= 0; }
+  };
+  Index() = default;
+  explicit Index(const Catalog& catalog, const std::atomic_bool& cancelled);
+  void add(const QImage& jacket, const Song& song);
+  // Input is just the indicated crop, at the reference resolution.
+  Labels detect(const QImage& crop, const QRect& area,
+                TrackState* state = nullptr) const;
+  Labels scan(TrackState& state,
+              const std::function<QImage(QRect)>& read) const;
+  size_t size() const { return entries.size(); }
+
+ private:
+  struct Entry {
+    Signature pixels;
+    int id;
+    std::array<W, 6> values;
+  };
+  std::vector<Entry> entries;
+  static Signature fingerprint(const QImage& cover, int light);
+  const Entry* match(const Signature& key, int difficulty, bool ready) const;
+};
+QImage readRegion(HDC sourceDC, QRect area, QSize client);
+void paint(QPainter& painter, const QRect& rect, const Label& label);
+std::unique_ptr<QObject> monitor(const Game& game, const Catalog& catalog);
+}  // namespace chu::constants
+
+#endif  // UNI_TOOL_SRC_FEATURES_CONSTANTS_CONSTANTS_H_

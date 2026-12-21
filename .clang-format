@@ -1,0 +1,3 @@
+BasedOnStyle: Google
+# Win32 and Winsock headers must retain their platform-specific order.
+SortIncludes: Never

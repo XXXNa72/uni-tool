@@ -1,0 +1,53 @@
+uni-tool - third party notices
+
+Application icon and greeting: Uni (CHUNITHM) character artwork, SEGA.
+Source supplied for this project: https://cdn.wikiwiki.jp/to/w/chunithmwiki/%E3%83%A6%E3%83%8B/::attach/%E3%83%A6%E3%83%8B.webp?rev=7b80da3847b5cdba618e991332dcbc5f&t=20260622022553
+The icon is cropped from the original portrait. The greeting uses the supplied
+illustration with a separately rendered forearm and glove. The artwork is separate
+from the software licenses listed below.
+
+Local resource settings
+Behavioral reference for the nine resource categories and their XML flags
+https://github.com/PolarisPyra/chunithmunlocker/blob/main/src/main.go
+The Qt/C++ implementation is independent and does not bundle the Go program.
+
+Startup background
+CHUNITHM X-VERSE-X login scene, SEGA. The supplied screenshot is used
+as the backdrop, limited to the visible scene above the machine status.
+The character and background artwork are separate from the program code.
+
+MATE 2.50 audio, display, timer, track count and local credit settings.
+Source: asterisk727/webpatcher, revision cad3aa170b9752af08f956c69a9bd7dec0ab5a7a
+Only the listed settings are used.
+
+MIT License
+
+Copyright (c) 2024-202X re: two-torial Team & contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+Qt Base 6.5.3 for Windows x64
+Copyright The Qt Company Ltd. and other contributors.
+This application dynamically links to the unmodified Qt Core, Gui and Widgets
+libraries and uses the Windows platform and image format plugins.
+Qt is separate from the application and can be replaced with compatible builds.
+License text: https://www.gnu.org/licenses/lgpl-3.0.txt
+GPLv3 terms: https://www.gnu.org/licenses/gpl-3.0.txt
+Qt Base sources: https://download.qt.io/archive/qt/6.5/6.5.3/submodules/

@@ -1,0 +1,110 @@
+#ifndef UNI_TOOL_SRC_UI_UI_H_
+#define UNI_TOOL_SRC_UI_UI_H_
+
+#include "app/identity.h"
+#include <QApplication>
+#include <QCloseEvent>
+#include <QScrollArea>
+#include <QVBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTimer>
+#include <QComboBox>
+#include <QTableWidget>
+#include <future>
+#include "core/core.h"
+#include "features/audio/music_cue.h"
+#include "features/mods/mod_host.h"
+
+namespace chu {
+struct Data {
+  Game game;
+  Mod app, daemon;
+  Catalog catalog;
+  ServerSettings server = game.ini.server();
+  bool syncAime = true;
+  bool serverChanged() const { return server != game.ini.server(); }
+  Ini pendingIni() const { return game.ini.withServer(server, syncAime); }
+
+  explicit Data(const Path& root)
+      : game(root), app(game, true), daemon(game, false) {
+    catalog.scan(game);
+  }
+};
+enum Page {
+  Home,
+  ModPage,
+  Settings,
+  Music,
+  Packages,
+  Resources,
+  Gallery,
+  History,
+  PageCount
+};
+QImage readJacket(const Path& path);
+QPixmap image(const Path& path, bool dds);
+QString configDiff(const Game& g, const Ini& pending);
+class Window : public QWidget {
+ public:
+  explicit Window(Path base);
+  void refresh();
+  void finish();
+  void navigate(Page p);
+  bool dirty() const;
+  Path local, launcher, root;
+  std::unique_ptr<Data> data;
+  std::future<std::unique_ptr<Data>> loading;
+  QString error;
+  std::vector<int> filtered;
+
+ protected:
+  void closeEvent(QCloseEvent* event) override;
+
+ private:
+  bool confirm(QString, QString);
+  void applyTheme();
+  void chooseRoot();
+  void chooseLauncher();
+  void start();
+  void saveAll();
+  void discard();
+  void restore(Backup backup);
+  void updateStatus(QString text = {});
+  void home();
+  void mods();
+  void settings();
+  void music();
+  void editAudio(const Song& song);
+  void packages();
+  void resources();
+  void gallery();
+  void history();
+  void section(QString title, QString hint, QString action = {},
+               std::function<void()> fn = {});
+  void fillMusic();
+  void open(const Path&);
+  HWND handle() { return reinterpret_cast<HWND>(winId()); }
+  Page page = Home;
+  QTimer poll;
+  QComboBox* themeMode{};
+  mods::Host runtimeHost;
+  void runtimePanel(QVBoxLayout* parent);
+  void editRuntime();
+  void setConstants(bool enabled, bool persist);
+  QScrollArea* scroll{};
+  QVBoxLayout* content{};
+  std::array<QPushButton*, PageCount> nav{};
+  QLabel *status{}, *pathLabel{}, *footer{}, *sectionName{};
+  QPushButton *save{}, *reset{}, *reload{}, *browse{};
+  QString notice;
+  QString query, genre, pack;
+  int songPage = 0, photoPage = 0;
+  QTableWidget* songs{};
+  QLabel *songStats{}, *pageNumber{};
+  QPushButton *previous{}, *next{};
+};
+}  // namespace chu
+
+#endif  // UNI_TOOL_SRC_UI_UI_H_
