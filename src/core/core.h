@@ -66,6 +66,13 @@ struct Game {
   Ini ini;
   explicit Game(Path p);
 };
+struct ControllerDriver {
+  Path source;
+  W name;
+  S hash;
+  bool copy;
+};
+ControllerDriver planDriver(const Game& game, const Path& source);
 struct Span {
   size_t pos;
   Bytes off, on;
@@ -115,7 +122,8 @@ struct Store {
   Store(const Path& local, const Game& g)
       : folder(local / L"backups"), game(g) {}
   void apply(const W& reason, std::vector<Change> changes,
-             bool snapshot = false, Progress progress = {}) const;
+             bool snapshot = false, Progress progress = {},
+             const ControllerDriver* driver = nullptr) const;
   void capture() const;
   std::vector<Backup> list() const;
   void restore(const Backup& b, Progress progress = {}) const;

@@ -244,9 +244,17 @@ inline bool fileExists(const Path& p) {
   std::error_code ec;
   return !p.empty() && fs::is_regular_file(p, ec);
 }
-inline bool hasDriver(const Game& g) {
-  auto io = g.ini.get("chuniio", "path");
-  return !io.empty() && fileExists(g.bin / Path(wide(io)));
+struct DriverStatus {
+  QString text;
+  bool configured, ready;
+};
+inline DriverStatus driverStatus(const Game& g) {
+  const auto io = g.ini.get("chuniio", "path");
+  if (io.empty()) return {"未选择", false, false};
+  const auto file = (g.bin / wide(io)).lexically_normal();
+  if (!fileExists(file)) return {"未找到", true, false};
+  if (lower(file.parent_path()) != lower(g.bin)) return {"待导入", true, false};
+  return {"已找到", true, true};
 }
 }  // namespace chu::ui
 

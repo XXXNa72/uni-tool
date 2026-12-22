@@ -16,12 +16,15 @@ const Field toggles[] = {
      "enable"},
     {"虚拟读卡器", "启用模拟或自定义读卡器。", "aime", "enable"},
     {"模拟 LED 灯板", "使用原生 LED 灯板时请关闭模拟。", "led", "enable"}};
-void info(QVBoxLayout* parent, QString name, QString text) {
+void launchOption(QVBoxLayout* parent, QString name, QString text,
+                  QPushButton* action) {
   auto h = row();
-  h->setContentsMargins(16, 11, 16, 11);
-  h->addWidget(label(name, "hint"));
+  h->setContentsMargins(16, 9, 16, 9);
+  h->addWidget(label(name, "bold"));
   h->addStretch();
-  h->addWidget(label(text, "bold"));
+  h->addWidget(label(text, "hint"));
+  action->setFixedWidth(110);
+  h->addWidget(action);
   parent->addLayout(h);
 }
 }  // namespace
@@ -109,17 +112,19 @@ void Window::settings() {
   connect(address, &QLineEdit::textChanged, address, validate);
   connect(id, &QLineEdit::textChanged, id, validate);
   validate();
-  auto startBox = group(first, "游戏启动", 0xe768);
-  info(startBox, "桌面启动项", fileExists(launcher) ? "已选择" : "未选择");
-  info(startBox, "控制器驱动", hasDriver(g) ? "已找到" : "待检查");
-  auto actions = row();
-  actions->setContentsMargins(16, 8, 16, 15);
-  actions->addWidget(
-      button("选择启动项", [this] { chooseLauncher(); }, 0xe8b7), 1);
-  actions->addWidget(button("打开游戏目录", [this] { open(root); }, 0xe838), 1);
-  startBox->addLayout(actions);
-  auto hint = label(
-      "启动前会重新读取服务器地址和机台号。保存设置不会启动游戏。", "muted");
+  auto startCard = box();
+  first->addWidget(startCard);
+  auto startBox = column(startCard);
+  cardTitle(startBox, "游戏启动", 0xe768)->addWidget(
+      button("打开游戏目录", [this] { open(root); }, 0xe838));
+  launchOption(startBox, "桌面启动项", fileExists(launcher) ? "已选择" : "未选择",
+               button("选择启动项", [this] { chooseLauncher(); }, 0xe8b7));
+  startBox->addWidget(line());
+  auto driver = button("选择驱动", [this] { chooseDriver(); }, 0xe7fc);
+  driver->setObjectName("chooseDriver");
+  launchOption(startBox, "控制器驱动",
+               data->driver ? "待保存" : driverStatus(g).text, driver);
+  auto hint = label("更换驱动后请保存更改，下次启动游戏时生效。", "muted");
   hint->setWordWrap(true);
   first->addWidget(hint);
   auto display = group(second, "显示、网络与外设", 0xe7f4, "segatools.ini");
@@ -155,6 +160,7 @@ QString configDiff(const Game& g, const Ini& pending) {
     auto format = [&](const S& val) -> QString {
       if (key == "id") return q(masked(val));
       if (key == "aimeDB" && val.empty()) return "跟随默认服务器";
+      if (key == "path" && val.empty()) return "未选择";
       if (val.empty()) return "默认";
       if (key == "dipsw2") return val == "1" ? "60 FPS" : "120 FPS";
       if (key == "enable" || key == "windowed" || key == "framed")
@@ -166,6 +172,7 @@ QString configDiff(const Game& g, const Ini& pending) {
   add("默认服务器", "dns", "default");
   add("AimeDB", "dns", "aimeDB");
   add("机台号", "keychip", "id");
+  add("控制器驱动", "chuniio", "path");
   for (auto& f : toggles) add(f.name, f.section, f.key);
   add("显示器编号", "gfx", "monitor");
   return details + "\n";
@@ -173,6 +180,11 @@ QString configDiff(const Game& g, const Ini& pending) {
 void Window::saveAll() {
   if (!dirty()) return;
   auto& g = data->game;
+  if (data->driver && !fileExists(data->driver->source)) {
+    if (page != Settings) navigate(Settings);
+    updateStatus("找不到选中的驱动文件，请重新选择");
+    return;
+  }
   if (data->serverChanged() && !data->server.ready()) {
     if (page != Settings) navigate(Settings);
     updateStatus("请检查服务器地址和机台号，未写入任何更改");
@@ -181,16 +193,25 @@ void Window::saveAll() {
   auto pending = data->pendingIni();
   QString summary = q(data->app.preview()) + q(data->daemon.preview()) +
                     configDiff(g, pending);
+  if (data->driver && data->driver->copy) {
+    const auto& driver = *data->driver;
+    summary += QString("复制驱动文件\n   %1\n   → %2\n\n")
+                   .arg(q(driver.source.wstring()),
+                        q((g.bin / driver.name).wstring()));
+    if (driver.source.filename() != driver.name)
+      summary += "已有同名文件，将保留原文件并给新驱动加上编号。\n\n";
+  }
   if (!confirm("保存更改", summary + "将先备份原文件，再写入以上更改。"))
     return;
   std::vector<Change> changes;
   for (auto* m : {&data->app, &data->daemon})
     if (m->dirty()) changes.push_back(m->change(g));
-  if (pending.text != g.original)
+  if (pending.text != g.original || (data->driver && data->driver->copy))
     changes.push_back({iniName,
                        sha(Bytes(g.original.begin(), g.original.end())),
                        Bytes(pending.text.begin(), pending.text.end())});
-  Store(local, g).apply(L"保存更改", std::move(changes));
+  Store(local, g).apply(L"保存更改", std::move(changes), false, {},
+                        data->driver ? &*data->driver : nullptr);
   notice = "已保存更改并备份原文件";
   refresh();
 }
@@ -198,6 +219,7 @@ void Window::discard() {
   if (!confirm("放弃更改", "将放弃模组和机台设置中所有未保存的更改。")) return;
   data->game.ini.text = data->game.original;
   data->server = data->game.ini.server();
+  data->driver.reset();
   data->syncAime = true;
   for (auto* m : {&data->app, &data->daemon}) {
     m->values = m->original;

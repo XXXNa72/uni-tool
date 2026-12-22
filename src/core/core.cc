@@ -126,6 +126,26 @@ Ini Ini::withServer(const ServerSettings& values, bool syncAime) const {
   if (values.id != old.id) result.set("keychip", "id", values.id);
   return result;
 }
+ControllerDriver planDriver(const Game& game, const Path& source) {
+  const auto file = source.filename();
+  if (lower(file.extension()) != L".dll" ||
+      file.wstring().find_first_of(L";#:\r\n") != W::npos)
+    fail(L"请选择控制器驱动文件，文件名中不能有分号或井号。");
+  const auto hash = sha(read(source));
+  // Different controllers often ship with the same DLL name. Reuse an
+  // identical copy, otherwise reserve a new name without touching either file.
+  for (int n = 1; n <= 1000; ++n) {
+    const auto name = n == 1 ? file.wstring()
+                             : file.stem().wstring() + L"-" + to_wstring(n) +
+                                   file.extension().wstring();
+    const auto target = game.bin / name;
+    if (link(target)) continue;
+    if (!fs::exists(target)) return {source, name, hash, true};
+    if (fs::is_regular_file(target) && sha(read(target)) == hash)
+      return {target, name, hash, false};
+  }
+  fail(L"同名文件太多，请给驱动文件换个名字后重试。");
+}
 Game::Game(Path p) {
   p = fs::absolute(p).lexically_normal();
   if (p.filename().empty()) p = p.parent_path();

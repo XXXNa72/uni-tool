@@ -27,6 +27,7 @@ int main(int argc, char** argv) {
     constantTests();
     startupTests();
     songLevelTests();
+    driverPickerTests();
     chartTests();
     // The miniature resource packs do not require a local game installation.
     if (!running()) {

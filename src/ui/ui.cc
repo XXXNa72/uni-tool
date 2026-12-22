@@ -375,7 +375,7 @@ void Window::section(QString title, QString hint, QString action, Action fn) {
 bool Window::dirty() const {
   return data &&
          (data->app.dirty() || data->daemon.dirty() || data->serverChanged() ||
-          data->game.ini.text != data->game.original);
+          data->driver || data->game.ini.text != data->game.original);
 }
 bool Window::confirm(QString title, QString message) {
   QMessageBox box(QMessageBox::Question, title, message, QMessageBox::NoButton,
@@ -455,14 +455,15 @@ void Window::home() {
   const auto& cat = data->catalog;
   bool ready = Ini{g.original}.server().ready(),
        selected = fileExists(launcher);
-  bool io = hasDriver(g), hook = fileExists(g.bin / L"chusanhook.dll") &&
-                                 fileExists(g.bin / L"chusanamhook.dll");
+  const auto driver = driverStatus(g);
+  bool hook = fileExists(g.bin / L"chusanhook.dll") &&
+              fileExists(g.bin / L"chusanamhook.dll");
   bool valid = data->app.valid() && data->daemon.valid();
   section("运行概览", "查看本机游戏文件、机台配置和启动状态。", "打开游戏目录",
           [this] { open(root); });
   auto cards = row(nullptr, 0, 14);
   auto card = [&](int icon, const char* fg, const char* role, QString title,
-                  QString value, QString hint, bool good) {
+                  QString value, QString hint, bool good, bool optional = false) {
     auto f = box();
     f->setMinimumHeight(108);
     auto h = row(f, 16, 12);
@@ -475,9 +476,10 @@ void Window::home() {
     col->addWidget(label(value, "value"));
     col->addWidget(label(hint, "caption"));
     h->addLayout(col, 1);
-    h->addWidget(
-        glyph(good ? 0xe73e : 0xe7ba, 17, good ? "#10956c" : "#c27810"), 0,
-        Qt::AlignTop);
+    if (!optional)
+      h->addWidget(
+          glyph(good ? 0xe73e : 0xe7ba, 17, good ? "#10956c" : "#c27810"), 0,
+          Qt::AlignTop);
     cards->addWidget(f, 1);
   };
   card(0xe950, "#6552b4", "gameGlyph", "游戏版本", q(g.version),
@@ -485,8 +487,9 @@ void Window::home() {
   card(0xe943, "#3479b9", "hookGlyph", "Segatools",
        hook ? "已就绪" : "缺少组件", hook ? "配置与组件齐全" : "检查游戏目录",
        hook);
-  card(0xe7fc, "#16836b", "driverGlyph", "控制器驱动", io ? "已找到" : "待检查",
-       io ? "驱动文件存在" : "请检查驱动文件", io);
+  card(0xe7fc, "#16836b", "driverGlyph", "控制器驱动", driver.text,
+       driver.ready ? "驱动文件存在" : "可在机台设置中选择", driver.ready,
+       !driver.configured);
   content->addLayout(cards);
   auto panel = box();
   auto l = column(panel);
@@ -497,10 +500,10 @@ void Window::home() {
   head->addLayout(
       pair("系统健康度", "根据磁盘上的文件检查启动条件", "cardTitle"), 1);
   bool songsOk = !cat.songs.empty() && !cat.skipped;
-  int total = hook + io + valid + songsOk + ready + selected;
-  head->addWidget(
-      pill(total == 6 ? "全部通过" : QString("%1 / 6 项通过").arg(total),
-           total == 6));
+  int total = hook + driver.ready + valid + songsOk + ready + selected;
+  const int checks = driver.configured ? 6 : 5;
+  auto score = QString("%1 / %2 项通过").arg(total).arg(checks);
+  head->addWidget(pill(total == checks ? "全部通过" : score, total == checks));
   l->addLayout(head);
   l->addWidget(line());
   auto body = row(nullptr, 0, 0);
@@ -524,7 +527,9 @@ void Window::home() {
             .arg(number(cat.songs.size()), number(cat.packs.size())),
         songsOk);
   check("Segatools", hook ? "组件齐全" : "组件缺失", hook);
-  check("控制器驱动", io ? "文件正常" : "检查驱动配置", io);
+  if (driver.configured)
+    check("控制器驱动", driver.ready ? "文件正常" : "请在机台设置中选择",
+          driver.ready);
   check("服务器与机台号", ready ? "已配置" : "待配置", ready);
   check("桌面启动项", selected ? "已选择" : "未选择", selected, true);
   auto pane = box("launchPane");

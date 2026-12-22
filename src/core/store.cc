@@ -34,7 +34,7 @@ static void replaceFile(const Path& tmp, const Path& target) {
     ioError(L"不能替换文件，请检查占用和写入权限。", target);
 }
 void Store::apply(const W& reason, std::vector<Change> changes, bool snapshot,
-                  Progress progress) const {
+                  Progress progress, const ControllerDriver* driver) const {
   if (changes.empty()) fail(L"没有待保存的更改");
   ensureGameClosed();
   const auto count = changes.size();
@@ -106,6 +106,7 @@ void Store::apply(const W& reason, std::vector<Change> changes, bool snapshot,
     }
   } clean{temp};
   size_t done = 0;
+  Path installed;
   try {
     for (size_t i = 0; i < count; ++i) {
       auto& c = changes[i];
@@ -117,6 +118,24 @@ void Store::apply(const W& reason, std::vector<Change> changes, bool snapshot,
       report(count * 2 + i + 1);
     }
     changes.clear();
+    if (driver) {
+      ensureGameClosed();
+      const auto target = game.bin / driver->name;
+      if (target.parent_path() != game.bin || lower(target.extension()) != L".dll" ||
+          link(game.bin) || link(target))
+        fail(L"无法在游戏文件夹中保存这个驱动，请重新选择。");
+      auto bytes = read(driver->copy ? driver->source : target);
+      if (sha(bytes) != driver->hash)
+        fail(L"驱动文件已发生变化，请重新选择。");
+      if (driver->copy) {
+        if (fs::exists(target))
+          fail(L"游戏文件夹里出现了同名文件，请重新选择驱动。");
+        write(target, bytes);  // CREATE_NEW never replaces a user's file.
+        installed = target;
+        if (sha(read(target)) != driver->hash)
+          fail(L"驱动文件复制不完整，请重试。");
+      }
+    }
     for (size_t i = 0; i < files.size(); ++i) {
       ensureGameClosed();
       const auto& f = files[i];
@@ -146,6 +165,15 @@ void Store::apply(const W& reason, std::vector<Change> changes, bool snapshot,
         if (sha(read(p)) != f.before) fail(L"还原校验失败");
       } catch (...) {
         bad += f.name + L" ";
+      }
+    }
+    if (!installed.empty()) {
+      try {
+        if (link(game.bin) || link(installed) ||
+            sha(read(installed)) != driver->hash || !DeleteFileW(installed.c_str()))
+          bad += driver->name + L" ";
+      } catch (...) {
+        bad += driver->name + L" ";
       }
     }
     if (!bad.empty()) fail(bad + L"需要手动还原，备份目录\n" + dst.wstring());

@@ -29,6 +29,7 @@ set(chu_sources
     src/features/mods/mods.cc
     src/features/mods/patches.cc
     src/features/settings/config.cc
+    src/features/settings/driver.cc
     src/features/unlock/panel.cc
     src/features/unlock/unlock.cc
     src/ui/task_dialog.cc

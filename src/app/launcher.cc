@@ -62,6 +62,8 @@ void checkLaunchSettings(const Ini& saved, const Ini& current) {
   if (now != saved.server() ||
       current.get("dns", "aimeDB") != saved.get("dns", "aimeDB"))
     fail(L"服务器或机台号已被其他程序修改，请刷新后确认设置。");
+  if (current.get("chuniio", "path") != saved.get("chuniio", "path"))
+    fail(L"控制器驱动已更换，请刷新后确认再启动。");
 }
 void launch(HWND w, const Game& game, const Path& p) {
   ensureGameClosed();

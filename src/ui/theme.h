@@ -82,14 +82,14 @@ QPushButton:pressed {background:@selected;}
 QPushButton:disabled, QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {
     background:palette(alternate-base);border-color:@line;color:@disabled;
 }
-QPushButton#primary, QPushButton#resourceApply, QPushButton#saveOffsets {
+QPushButton#primary, QPushButton#resourceApply, QPushButton#saveOffsets, QPushButton#confirmDriver {
     background:palette(highlight);border-color:palette(highlight);color:white;font-weight:600;
 }
 QPushButton#primary:hover, QPushButton#resourceApply:hover, QPushButton#saveOffsets:hover,
-QPushButton#launch:hover {background:@hover;border-color:@hover;}
+QPushButton#confirmDriver:hover, QPushButton#launch:hover {background:@hover;border-color:@hover;}
 QPushButton#primary:pressed, QPushButton#resourceApply:pressed, QPushButton#saveOffsets:pressed,
-QPushButton#launch:pressed {background:@pressed;border-color:@pressed;}
-QPushButton#primary:disabled, QPushButton#resourceApply:disabled, QPushButton#saveOffsets:disabled {
+QPushButton#confirmDriver:pressed, QPushButton#launch:pressed {background:@pressed;border-color:@pressed;}
+QPushButton#primary:disabled, QPushButton#resourceApply:disabled, QPushButton#saveOffsets:disabled, QPushButton#confirmDriver:disabled {
     background:palette(alternate-base);border-color:@line;color:@disabled;
 }
 QPushButton#nav {background:transparent;border:1px solid transparent;text-align:left;border-radius:8px;padding-left:13px;color:palette(button-text);font-size:14px;}

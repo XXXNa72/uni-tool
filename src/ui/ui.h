@@ -23,9 +23,14 @@ struct Data {
   Mod app, daemon;
   Catalog catalog;
   ServerSettings server = game.ini.server();
+  std::optional<ControllerDriver> driver;
   bool syncAime = true;
   bool serverChanged() const { return server != game.ini.server(); }
-  Ini pendingIni() const { return game.ini.withServer(server, syncAime); }
+  Ini pendingIni() const {
+    auto pending = game.ini.withServer(server, syncAime);
+    if (driver) pending.set("chuniio", "path", utf8(driver->name));
+    return pending;
+  }
 
   explicit Data(const Path& root)
       : game(root), app(game, true), daemon(game, false) {
@@ -67,6 +72,7 @@ class Window : public QWidget {
   void applyTheme();
   void chooseRoot();
   void chooseLauncher();
+  void chooseDriver();
   void start();
   void saveAll();
   void discard();

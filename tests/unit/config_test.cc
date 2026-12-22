@@ -48,6 +48,11 @@ void iniTests() {
             extra.get("other", "val") == "1",
         "insert sections");
   checkLaunchSettings(changed, changed);
+  auto otherDriver = changed;
+  otherDriver.set("chuniio", "path", "second.dll");
+  rejects([&] { checkLaunchSettings(changed, otherDriver); },
+          "driver changed outside the tool");
+  checkLaunchSettings(otherDriver, otherDriver);
   checkLaunchSettings(extra, extra);
   auto separate = ini.withServer(custom, false);
   checkLaunchSettings(separate, separate);
