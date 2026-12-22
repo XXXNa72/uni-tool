@@ -33,6 +33,60 @@ static void replaceFile(const Path& tmp, const Path& target) {
                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
     ioError(L"不能替换文件，请检查占用和写入权限。", target);
 }
+namespace {
+class BackupLock {
+ public:
+  explicit BackupLock(const Path& folder) {
+    const auto path = folder / L"write.lock";
+    if (link(path)) fail(L"请检查备份目录中的锁文件。");
+    handle = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                         FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+      fail(L"备份目录正在被使用，或没有写入权限。");
+  }
+  ~BackupLock() { CloseHandle(handle); }
+  BackupLock(const BackupLock&) = delete;
+  BackupLock& operator=(const BackupLock&) = delete;
+
+ private:
+  HANDLE handle;
+};
+
+bool redirected(Path p) {
+  while (!p.empty() && p != p.root_path()) {
+    if (link(p)) return true;
+    p = p.parent_path();
+  }
+  return false;
+}
+
+// Restoration can read part of an older snapshot. Recycling moves the whole
+// directory, so every entry must belong to this snapshot.
+std::optional<uintmax_t> cleanupSize(const Backup& b) {
+  if (b.skippedLegacyTiming || redirected(b.folder)) return {};
+  const auto name = b.folder.filename().wstring();
+  auto time = b.time;
+  time[14] = time[17] = L'-';
+  if (name.size() != 29 || name.substr(0, 21) != time + L"_" ||
+      name.find_first_not_of(L"0123456789abcdefABCDEF", 21) != W::npos)
+    return {};
+  std::set<W> expected{L"snapshot.txt"};
+  for (const auto& file : b.files) expected.insert(file.name + L".bak");
+  uintmax_t total = 0;
+  try {
+    for (const auto& item : fs::directory_iterator(b.folder)) {
+      if (!expected.erase(item.path().filename().wstring()) ||
+          link(item.path()) || !item.is_regular_file())
+        return {};
+      total += item.file_size();
+    }
+  } catch (const fs::filesystem_error&) {
+    return {};
+  }
+  if (!expected.empty()) return {};
+  return total;
+}
+}  // namespace
 void Store::apply(const W& reason, std::vector<Change> changes, bool snapshot,
                   Progress progress, const ControllerDriver* driver) const {
   if (changes.empty()) fail(L"没有待保存的更改");
@@ -44,16 +98,7 @@ void Store::apply(const W& reason, std::vector<Change> changes, bool snapshot,
   report(0);
   fs::create_directories(folder);
   if (link(folder) || link(game.bin)) fail(L"不写入重定向目录");
-  struct Lock {
-    HANDLE handle;
-    ~Lock() {
-      if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
-    }
-  };
-  Lock lock{CreateFileW((folder / L"write.lock").c_str(), GENERIC_WRITE, 0,
-                        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)};
-  if (lock.handle == INVALID_HANDLE_VALUE)
-    fail(L"备份目录正在被使用，或没有写入权限。");
+  BackupLock lock(folder);
   auto when = stamp(), id = uniqueId();
   auto dst = folder / (when + L"_" + id.substr(0, 8));
   std::vector<Item> files;
@@ -199,7 +244,8 @@ std::vector<Backup> Store::list() const {
       if (!it.is_directory() || link(it.path())) continue;
       auto manifest = it.path() / L"snapshot.txt";
       if (link(manifest)) continue;
-      std::istringstream stream(readText(manifest, manifestLimit));
+      const auto bytes = read(manifest, manifestLimit);
+      std::istringstream stream(S(bytes.begin(), bytes.end()));
       auto line = [&]() {
         S s;
         std::getline(stream, s);
@@ -230,7 +276,10 @@ std::vector<Backup> Store::list() const {
         if (!supported(key)) fail(L"备份清单无效");
         b.files.push_back({std::move(key), x, y});
       }
-      if (!b.files.empty()) out.push_back(std::move(b));
+      if (b.files.empty()) continue;
+      b.cleanupBytes = cleanupSize(b);
+      if (b.cleanupBytes) b.manifestHash = sha(bytes);
+      out.push_back(std::move(b));
     } catch (const std::exception&) {
       continue;
     }
@@ -238,6 +287,41 @@ std::vector<Backup> Store::list() const {
   std::sort(out.begin(), out.end(),
             [](const auto& a, const auto& b) { return a.folder > b.folder; });
   return out;
+}
+size_t Store::recycle(
+    const std::vector<Backup>& selected,
+    const std::function<bool(const Path&)>& moveToTrash) const {
+  if (selected.empty()) return 0;
+  if (redirected(folder) || !fs::is_directory(folder))
+    fail(L"找不到原来的备份目录，请刷新后重试。");
+  BackupLock lock(folder);
+  const auto current = list();
+  std::map<Path, const Backup*> available;
+  for (const auto& b : current)
+    if (b.cleanupBytes) available.emplace(b.folder, &b);
+
+  // Validate the entire selection before handing any folder to the shell.
+  std::vector<const Backup*> checked;
+  for (const auto& choice : selected) {
+    const auto it = available.find(choice.folder);
+    if (it == available.end() || it->second->manifestHash != choice.manifestHash ||
+        it->second->cleanupBytes != choice.cleanupBytes)
+      fail(L"所选备份已发生变化，请刷新后重新选择。");
+    const auto& b = *it->second;
+    for (const auto& file : b.files) {
+      const auto path = b.folder / (file.name + L".bak");
+      if (link(path) || sha(read(path)) != file.before)
+        fail(L"备份文件已被修改，请先查看文件。");
+    }
+    checked.push_back(&b);
+    available.erase(it);
+  }
+  size_t moved = 0;
+  for (const auto* b : checked) {
+    if (cleanupSize(*b) != b->cleanupBytes || !moveToTrash(b->folder)) break;
+    ++moved;
+  }
+  return moved;
 }
 void Store::restore(const Backup& b, Progress progress) const {
   if (b.version != game.version || b.folder.parent_path() != folder ||

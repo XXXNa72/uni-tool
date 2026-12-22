@@ -6,10 +6,11 @@
 class QWidget;
 
 namespace chu::ui {
-// Batch commits and restores share one modal progress view. Don't allow a
-// second edit, a root switch or a close in the middle of a transaction.
+// Don't allow a second edit, a root switch or a close during a batch.
 void runBatch(QWidget* parent, const QString& title,
-              std::function<void(Store::Progress)> work);
+              std::function<void(Store::Progress)> work,
+              const QString& message = "正在检查文件并创建备份，完成后将自动校验。",
+              const QString& hint = "请保持游戏关闭，等待操作完成。");
 }  // namespace chu::ui
 
 #endif  // UNI_TOOL_SRC_UI_TASK_DIALOG_H_

@@ -44,6 +44,7 @@ set(chu_tests_sources
     tests/integration/runtime_test.cc
     tests/integration/unlock_test.cc
     tests/test_main.cc
+    tests/ui/backup_cleanup_test.cc
     tests/ui/pages_test.cc
     tests/ui/preview_test.cc
     tests/ui/settings_test.cc

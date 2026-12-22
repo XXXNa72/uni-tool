@@ -114,6 +114,8 @@ struct Backup {
   S version;
   std::vector<Item> files;
   bool skippedLegacyTiming = false;
+  std::optional<uintmax_t> cleanupBytes;
+  S manifestHash;
 };
 struct Store {
   using Progress = std::function<void(size_t, size_t)>;
@@ -126,6 +128,8 @@ struct Store {
              const ControllerDriver* driver = nullptr) const;
   void capture() const;
   std::vector<Backup> list() const;
+  size_t recycle(const std::vector<Backup>& selected,
+                 const std::function<bool(const Path&)>& moveToTrash) const;
   void restore(const Backup& b, Progress progress = {}) const;
 };
 struct Song {

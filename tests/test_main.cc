@@ -27,6 +27,7 @@ int main(int argc, char** argv) {
     constantTests();
     resultTests();
     galleryTests();
+    backupCleanupTests();
     startupTests();
     trayTests();
     songLevelTests();
