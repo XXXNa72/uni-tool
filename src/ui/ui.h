@@ -100,7 +100,7 @@ class Window : public QWidget {
   QLabel *status{}, *pathLabel{}, *footer{}, *sectionName{};
   QPushButton *save{}, *reset{}, *reload{}, *browse{};
   QString notice;
-  QString query, genre, pack;
+  QString query, genre, pack, songLevel;
   int songPage = 0, photoPage = 0;
   QTableWidget* songs{};
   QLabel *songStats{}, *pageNumber{};

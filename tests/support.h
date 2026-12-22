@@ -34,6 +34,7 @@ void iniTests();
 void musicKeyTests();
 void constantTests();
 void startupTests();
+void songLevelTests();
 void chartTests();
 void integration(const Path& root);
 

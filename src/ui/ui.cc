@@ -419,6 +419,7 @@ void Window::chooseRoot() {
     query.clear();
     pack.clear();
     genre.clear();
+    songLevel.clear();
   }
   refresh();
 }

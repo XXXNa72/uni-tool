@@ -1,9 +1,13 @@
 #include "ui/widgets.h"
 #include "features/charts/chart.h"
 #include "features/charts/difficulty_colors.h"
+#include <QCollator>
 #include <QPixmapCache>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QScrollBar>
+#include <QSet>
+#include <QSignalBlocker>
 #include <QStyledItemDelegate>
 #include <QStyleOptionViewItem>
 namespace chu {
@@ -80,11 +84,47 @@ QImage readJacket(const Path& p) {
 
 namespace {
 constexpr int songLimit = 40, photoLimit = 9;
+constexpr int levelMatchRole = Qt::UserRole;
+
+QStringList availableLevels(const Catalog& catalog) {
+  QSet<QString> levels;
+  for (const auto& song : catalog.songs)
+    for (const auto& level : song.levels)
+      if (!level.empty()) levels.insert(q(level));
+  auto sorted = levels.values();
+  QCollator order(QLocale::English);
+  order.setNumericMode(true);
+  std::sort(sorted.begin(), sorted.end(), order);
+  return sorted;
+}
+
+// Bare numbers still search song IDs. A plus sign or Lv prefix is explicit.
+QString levelShortcut(const QString& text) {
+  static const QRegularExpression pattern(
+      R"(^(?:LV[.:]?\s*([0-9]+\+?|WE)|([0-9]+\+))$)");
+  const auto match = pattern.match(text.trimmed().toUpper());
+  return match.captured(1).isEmpty() ? match.captured(2) : match.captured(1);
+}
+
 // Choose text colors at paint time so switching themes preserves the user's
 // current row and scroll position, without rebuilding the song list.
 class SongDelegate final : public QStyledItemDelegate {
  public:
   using QStyledItemDelegate::QStyledItemDelegate;
+
+  void paint(QPainter* painter, const QStyleOptionViewItem& option,
+             const QModelIndex& index) const override {
+    QStyledItemDelegate::paint(painter, option, index);
+    if (!index.data(levelMatchRole).toBool()) return;
+    auto tint = option.palette.color(QPalette::Link);
+    tint.setAlpha(40);
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(tint);
+    painter->drawRoundedRect(option.rect.adjusted(5, 13, -5, -13), 6, 6);
+    painter->restore();
+  }
 
  protected:
   void initStyleOption(QStyleOptionViewItem* option,
@@ -155,25 +195,44 @@ void Window::music() {
   content->addLayout(filter);
   auto search = new QLineEdit(query);
   search->setObjectName("search");
-  search->setPlaceholderText("搜索曲名、艺术家或 ID");
+  search->setPlaceholderText("曲名/艺术家/ID/Lv13");
+  search->setToolTip("输入 Lv13、13+ 或 LvWE 精确搜索等级，纯数字仍用于搜索 ID");
   search->setClearButtonEnabled(true);
   search->setFixedHeight(36);
   search->addAction(QIcon(symbol(0xe721, 16)), QLineEdit::LeadingPosition);
   filter->addWidget(search, 1);
   auto kind = new FilterBox;
-  kind->setFixedSize(166, 36);
+  kind->setFixedSize(140, 36);
   kind->addItem("所有分类");
   for (auto& s : cat.genres) kind->addItem(q(s));
+  auto levels = new FilterBox;
+  levels->setObjectName("songLevel");
+  levels->setAccessibleName("谱面等级");
+  levels->setToolTip("匹配任一难度的谱面等级，区分 13 和 13+");
+  levels->setFixedSize(104, 36);
+  levels->addItem("所有等级");
+  levels->addItems(availableLevels(cat));
+  // A shortcut takes over the level selector until the user edits either input.
+  const auto syncLevel = [this, levels] {
+    const QSignalBlocker blocker(levels);
+    const auto shortcut = levelShortcut(query);
+    const int index = levels->findText(shortcut.isEmpty() ? songLevel : shortcut);
+    levels->setCurrentIndex(std::max(0, index));
+    if (index < 0 || !shortcut.isEmpty()) songLevel.clear();
+  };
+  syncLevel();
   auto source = new FilterBox;
-  source->setFixedSize(132, 36);
+  source->setFixedSize(118, 36);
   source->addItem("所有数据包");
   for (auto& p : cat.packs) source->addItem(q(p.name));
   kind->setCurrentIndex(std::max(0, kind->findText(genre)));
   source->setCurrentIndex(std::max(0, source->findText(pack)));
   genre = kind->currentIndex() ? kind->currentText() : QString();
   pack = source->currentIndex() ? source->currentText() : QString();
-  filter->addWidget(kind);
-  filter->addWidget(source);
+  for (auto box : {levels, kind, source}) {
+    box->setStyleSheet("QComboBox {padding-right:6px;}");
+    filter->addWidget(box);
+  }
   filter->addWidget(button(
       "随机一首",
       [this] {
@@ -194,6 +253,14 @@ void Window::music() {
     if (d >= 0 && s.levels[d].empty()) {
       updateStatus("当前乐曲没有该难度的谱面");
       return;
+    }
+    if (d < 0) {
+      for (int j = 0; j < 6; ++j) {
+        if (songs->item(r, j + 2)->data(levelMatchRole).toBool()) {
+          d = j;
+          break;
+        }
+      }
     }
     previewChart(this, s, d, local);
   };
@@ -272,8 +339,19 @@ void Window::music() {
   foot->addWidget(pageNumber);
   foot->addWidget(next);
   connect(search, &QLineEdit::textChanged, search,
-          [this](const QString& value) {
+          [this, syncLevel](const QString& value) {
             query = value;
+            syncLevel();
+            songPage = 0;
+            fillMusic();
+          });
+  connect(levels, &QComboBox::currentIndexChanged, levels,
+          [this, levels, search](int i) {
+            songLevel = i ? levels->currentText() : QString();
+            if (!levelShortcut(query).isEmpty()) {
+              search->clear();
+              return;
+            }
             songPage = 0;
             fillMusic();
           });
@@ -296,12 +374,17 @@ void Window::music() {
 void Window::fillMusic() {
   auto& library = data->catalog.songs;
   filtered.clear();
-  W term = chu::lower(query.trimmed().toStdWString()),
-    kind = genre.toStdWString(), source = pack.toStdWString();
+  const QString shortcut = levelShortcut(query);
+  const W level = (shortcut.isEmpty() ? songLevel : shortcut).toStdWString();
+  const W term = shortcut.isEmpty() ? chu::lower(query.trimmed().toStdWString())
+                                    : W{};
+  const W kind = genre.toStdWString(), source = pack.toStdWString();
   for (int i = 0; i < int(library.size()); ++i) {
     const auto& s = library[i];
     if ((kind.empty() || s.genre == kind) &&
         (source.empty() || s.pack == source) &&
+        (level.empty() || std::find(s.levels.begin(), s.levels.end(), level) !=
+                              s.levels.end()) &&
         (term.empty() || s.keywords.find(term) != W::npos))
       filtered.push_back(i);
   }
@@ -328,6 +411,7 @@ void Window::fillMusic() {
       bool present = !s.levels[j].empty();
       auto lv = cell(present ? q(s.levels[j]) : "–");
       if (present) lv->setToolTip("双击预览谱面");
+      if (present && s.levels[j] == level) lv->setData(levelMatchRole, true);
       auto font = lv->font();
       font.setBold(present);
       lv->setFont(font);
@@ -365,6 +449,7 @@ void Window::packages() {
     auto filter = button("查看乐曲", [this, name = q(p.name)] {
       query.clear();
       genre.clear();
+      songLevel.clear();
       pack = name;
       songPage = 0;
       navigate(Music);

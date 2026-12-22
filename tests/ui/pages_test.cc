@@ -1,13 +1,84 @@
 #include "support.h"
 #include "ui/widgets.h"
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QScrollBar>
 #include <QDialog>
 #include <QListView>
+#include <QTemporaryDir>
 #include <iostream>
 
 namespace chu::tests {
+void songLevelTests() {
+  QTemporaryDir scratch(QDir::currentPath() + "/build/levels-XXXXXX");
+  check(scratch.isValid(), "isolated song filters");
+  const Path root = scratch.path().toStdWString();
+  saveText(root / L"bin" / iniName, "[packinfo]\nversion=2.50.00\n");
+  Window w(root);
+  w.data = std::make_unique<Data>(root);
+  auto& cat = w.data->catalog;
+  cat.genres = {L"Pop", L"Jazz"};
+  cat.packs = {{L"Base"}, {L"Extra"}};
+  auto add = [&](int id, W title, W genre, W pack, std::array<W, 6> levels) {
+    auto& song = cat.songs.emplace_back();
+    song.id = id;
+    song.title = title;
+    song.genre = genre;
+    song.pack = pack;
+    song.keywords = title + L" " + to_wstring(id);
+    song.levels = levels;
+  };
+  add(13, L"echo", L"Pop", L"Base", {L"9", L"13+"});
+  add(20, L"echo", L"Pop", L"Base", {L"10", L"13", L"13"});
+  add(21, L"echo", L"Pop", L"Extra", {L"", L"", L"13", L"14+"});
+  add(22, L"echo", L"Jazz", L"Base", {L"", L"", L"", L"13", L"", L"WE"});
+  add(23, L"wave13", L"Pop", L"Base", {L"13"});
+
+  w.navigate(Music);
+  auto level = w.findChild<QComboBox*>("songLevel");
+  auto search = w.findChild<QLineEdit*>("search");
+  check(level && search && level->currentIndex() == 0, "song filter controls");
+  QStringList choices;
+  for (int i = 0; i < level->count(); ++i) choices << level->itemText(i);
+  check(choices == QStringList{"所有等级", "9", "10", "13", "13+", "14+", "WE"},
+        "unique levels in numeric order");
+  search->setText("13");
+  check(w.filtered == std::vector<int>{0, 4}, "numbers search IDs and titles");
+  search->setText("lV13");
+  check(level->currentText() == "13" && w.filtered == std::vector<int>{1, 2, 3, 4},
+        "exact level shortcut");
+  search->setText("13+");
+  check(level->currentText() == "13+" && w.filtered == std::vector<int>{0},
+        "plus level shortcut");
+  search->clear();
+  check(level->currentIndex() == 0 && w.filtered.size() == cat.songs.size(),
+        "clear shortcut resets level selection");
+  search->setText("Lv17");
+  check(w.filtered.empty(), "no songs with requested level");
+  search->setText("LvWE");
+  check(level->currentText() == "WE" && w.filtered == std::vector<int>{3},
+        "special level");
+  level->setCurrentText("13");
+  check(search->text().isEmpty() && w.filtered == std::vector<int>{1, 2, 3, 4},
+        "changing the level replaces shortcut with one row per matching song");
+  search->setText("echo");
+  for (auto box : w.findChildren<QComboBox*>()) {
+    if (box->findText("Pop") >= 0) box->setCurrentText("Pop");
+    if (box->findText("Base") >= 0) box->setCurrentText("Base");
+  }
+  check(w.filtered == std::vector<int>{1}, "combine all song filters");
+  w.navigate(Packages);
+  w.navigate(Music);
+  settle();
+  level = w.findChild<QComboBox*>("songLevel");
+  check(level && level->currentText() == "13" &&
+            w.filtered == std::vector<int>{1},
+        "preserve song filters on navigation");
+  level->setCurrentIndex(0);
+  check(w.filtered == std::vector<int>{0, 1}, "reset only the level filter");
+}
+
 static void selectResources(Window& w) {
   // Wait for the worker's result while continuing to serve the UI event loop.
   QElapsedTimer elapsed;

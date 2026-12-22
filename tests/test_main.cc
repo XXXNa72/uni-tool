@@ -26,6 +26,7 @@ int main(int argc, char** argv) {
     musicKeyTests();
     constantTests();
     startupTests();
+    songLevelTests();
     chartTests();
     // The miniature resource packs do not require a local game installation.
     if (!running()) {
