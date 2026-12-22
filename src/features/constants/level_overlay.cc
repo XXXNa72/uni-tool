@@ -1,70 +1,32 @@
 #include "features/constants/constants.h"
+#include "features/capture/game_window.h"
 #include "ui/ui.h"
 #include <QPainter>
 #include <QTimer>
 
 namespace chu::constants {
-namespace {
-bool isGame(HWND window, const Path& expected) {
-  if (!window || IsIconic(window) || !IsWindowVisible(window)) return false;
-  DWORD pid = 0;
-  GetWindowThreadProcessId(window, &pid);
-  if (!pid || pid == GetCurrentProcessId()) return false;
-  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-  if (!process) return false;
-  wchar_t buffer[32768];
-  DWORD count = DWORD(std::size(buffer));
-  const bool ok = QueryFullProcessImageNameW(process, 0, buffer, &count) &&
-                  _wcsicmp(buffer, expected.c_str()) == 0;
-  CloseHandle(process);
-  return ok;
+void Index::paintResult(QImage& frame) const {
+  if (!capture::supportedClient(frame.size())) return;
+  // The game client DC excludes our separate badge window. Match this exact
+  // frame, never the previous track or the last badge before focus changed.
+  const auto card = frame.copy(capture::physicalRect(trackArea, frame.size()))
+                        .scaled(trackArea.size(), Qt::IgnoreAspectRatio,
+                                Qt::SmoothTransformation);
+  const auto labels = detect(card, trackArea);
+  if (labels.size() != 1) return;
+  const auto& label = labels.front();
+  const auto rect = capture::physicalRect(label.box, frame.size());
+  QPainter painter(&frame);
+  painter.setClipRect(rect);
+  paint(painter, rect, label);
 }
-QRect physicalRect(QRect ref, QSize client) {
-  auto x = [&](int v) { return qRound(v * client.width() / 1920.); };
-  auto y = [&](int v) { return qRound(v * client.height() / 1080.); };
-  return QRect(QPoint(x(ref.left()), y(ref.top())),
-               QPoint(x(ref.right() + 1) - 1, y(ref.bottom() + 1) - 1));
-}
-}  // namespace
+
 QImage readRegion(HDC sourceDC, QRect area, QSize client) {
-  if (!sourceDC || (area != selectionArea && area != trackArea) ||
-      client.isEmpty())
+  if ((area != selectionArea && area != trackArea) || client.isEmpty())
     return {};
-  const QRect source = physicalRect(area, client);
-  HDC mem = CreateCompatibleDC(sourceDC);
-  if (!mem) return {};
-  // Request a top-down, opaque RGB buffer explicitly. A compatible bitmap
-  // can be bottom-up, depending on the DC used by the compositor.
-  BITMAPINFO info{};
-  auto& header = info.bmiHeader;
-  header.biSize = sizeof(header);
-  header.biWidth = source.width();
-  header.biHeight = -source.height();
-  header.biPlanes = 1;
-  header.biBitCount = 32;
-  header.biCompression = BI_RGB;
-  void* bits = nullptr;
-  HBITMAP bmp =
-      CreateDIBSection(sourceDC, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-  bool ok = false;
-  if (bmp && bits) {
-    auto prev = SelectObject(mem, bmp);
-    if (prev && prev != HGDI_ERROR) {
-      ok = BitBlt(mem, 0, 0, source.width(), source.height(), sourceDC,
-                  source.x(), source.y(), SRCCOPY) &&
-           GdiFlush();
-      SelectObject(mem, prev);
-    }
-  }
-  DeleteDC(mem);
-  if (!ok) {
-    if (bmp) DeleteObject(bmp);
-    return {};
-  }
-  QImage image(
-      static_cast<const uchar*>(bits), source.width(), source.height(),
-      source.width() * 4, QImage::Format_RGB32,
-      [](void* handle) { DeleteObject(static_cast<HBITMAP>(handle)); }, bmp);
+  auto image =
+      capture::readPixels(sourceDC, capture::physicalRect(area, client));
+  if (image.isNull()) return {};
   if (image.size() == area.size()) return image;
   return image.scaled(area.size(), Qt::IgnoreAspectRatio,
                       Qt::SmoothTransformation);
@@ -94,6 +56,10 @@ class NumberWindow final : public QWidget {
     setAttribute(Qt::WA_OpaquePaintEvent);
     setAttribute(Qt::WA_NativeWindow);
   }
+  ~NumberWindow() override {
+    if (auto id = internalWinId())
+      RemovePropW(reinterpret_cast<HWND>(id), capture::levelBadge);
+  }
   void display(const Label& label, QRect position) {
     bool redraw = value.text != label.text || value.light != label.light;
     value = label;
@@ -106,6 +72,8 @@ class NumberWindow final : public QWidget {
                      bounds.y(), bounds.width(), bounds.height(),
                      SWP_NOACTIVATE | SWP_NOZORDER);
         show();
+        auto window = reinterpret_cast<HWND>(winId());
+        SetPropW(window, capture::levelBadge, window);
       }
       SetWindowPos(reinterpret_cast<HWND>(winId()), HWND_TOPMOST, bounds.x(),
                    bounds.y(), bounds.width(), bounds.height(), SWP_NOACTIVATE);
@@ -118,7 +86,7 @@ class NumberWindow final : public QWidget {
     paint(painter, rect(), value);
   }
 };
-class Monitor final : public QObject {
+class Monitor final : public Overlay {
   Path expected;
   const Catalog& catalog;
   std::atomic_bool cancelled{false};
@@ -133,7 +101,7 @@ class Monitor final : public QObject {
   }
   void tick() {
     HWND window = GetForegroundWindow();
-    if (!isGame(window, expected)) {
+    if (!capture::isGame(window, expected)) {
       track = {};
       hideFrom();
       timer.setInterval(350);
@@ -153,8 +121,7 @@ class Monitor final : public QObject {
     RECT r{};
     POINT origin{};
     if (!GetClientRect(window, &r) || !ClientToScreen(window, &origin) ||
-        r.right < 960 || r.bottom < 540 ||
-        std::abs(r.right * 9 - r.bottom * 16) > 32) {
+        !capture::supportedClient(QSize(r.right, r.bottom))) {
       track = {};
       hideFrom();
       return;
@@ -173,7 +140,8 @@ class Monitor final : public QObject {
       if (!numbers[i]) numbers[i] = std::make_unique<NumberWindow>();
       numbers[i]->display(
           labels[i],
-          physicalRect(labels[i].box, client).translated(origin.x, origin.y));
+          capture::physicalRect(labels[i].box, client)
+              .translated(origin.x, origin.y));
     }
     timer.setInterval(track.visible() ? 110 : (labels.empty() ? 155 : 68));
   }
@@ -191,6 +159,9 @@ class Monitor final : public QObject {
     });
     timer.start(150);
   }
+  void paintResult(QImage& frame) const override {
+    if (index) index->paintResult(frame);
+  }
   ~Monitor() override {
     timer.stop();
     hideFrom();
@@ -199,7 +170,7 @@ class Monitor final : public QObject {
   }
 };
 }  // namespace
-std::unique_ptr<QObject> monitor(const Game& game, const Catalog& catalog) {
+std::unique_ptr<Overlay> monitor(const Game& game, const Catalog& catalog) {
   return std::make_unique<Monitor>(game, catalog);
 }
 }  // namespace chu::constants

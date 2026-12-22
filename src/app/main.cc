@@ -17,6 +17,7 @@ int main(int argc, char** argv) {
       window.finish();
       result = window.data && !window.grab().isNull() ? 0 : 2;
     } else {
+      window.enableTray();
       chu::StartupSplash splash(window);
       splash.start();
       result = app.exec();

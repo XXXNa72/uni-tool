@@ -10,6 +10,47 @@
 #include <iostream>
 
 namespace chu::tests {
+void galleryTests() {
+  QTemporaryDir scratch(QDir::currentPath() + "/build/gallery-XXXXXX");
+  check(scratch.isValid(), "isolated capture preferences");
+  const Path base = scratch.path().toStdWString();
+  const Path a = base / L"first", b = base / L"second";
+  const S original = "[packinfo]\nversion=2.50.00\n";
+  for (const auto& root : {a, b}) saveText(root / L"bin" / iniName, original);
+  Window w(base / L"local");
+  w.setAttribute(Qt::WA_DontShowOnScreen);
+  auto load = [&](const Path& root) {
+    w.root = root;
+    w.refresh();
+    w.loading.wait();
+    w.finish();
+    check(w.data != nullptr, "load game for screenshot preferences");
+    w.navigate(Gallery);
+  };
+  auto toggle = [&] {
+    settle();
+    auto button = w.findChild<QAbstractButton*>("autoResultCapture");
+    check(button != nullptr, "capture switch available in an empty gallery");
+    return button;
+  };
+  load(a);
+  check(!toggle()->isChecked() && !fs::exists(w.data->game.screens),
+        "capture defaults off and does not create a folder on scan");
+  toggle()->click();
+  check(toggle()->isChecked() && !w.dirty() &&
+            fs::is_directory(w.data->game.screens),
+        "enable capture independently of game or mod settings");
+  load(b);
+  check(!toggle()->isChecked(), "do not capture a different installation");
+  load(a);
+  check(toggle()->isChecked(), "capture preference restored on reload");
+  toggle()->click();
+  load(a);
+  check(!toggle()->isChecked() && readText(a / L"bin" / iniName) == original &&
+            fs::is_empty(w.data->game.screens),
+        "capture stays off and leaves game settings untouched");
+}
+
 void songLevelTests() {
   QTemporaryDir scratch(QDir::currentPath() + "/build/levels-XXXXXX");
   check(scratch.isValid(), "isolated song filters");

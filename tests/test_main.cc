@@ -25,7 +25,10 @@ int main(int argc, char** argv) {
     iniTests();
     musicKeyTests();
     constantTests();
+    resultTests();
+    galleryTests();
     startupTests();
+    trayTests();
     songLevelTests();
     driverPickerTests();
     chartTests();

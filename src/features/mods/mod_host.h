@@ -2,8 +2,8 @@
 #define UNI_TOOL_SRC_FEATURES_MODS_MOD_HOST_H_
 
 #include "core/core.h"
+#include "features/constants/constants.h"
 #include "runtime/contract.h"
-#include <QObject>
 
 namespace chu::mods {
 using namespace runtime;
@@ -22,7 +22,7 @@ class Host {
   Session* state{};
   ULONGLONG startedAt{};
   Profile saved;
-  std::unique_ptr<QObject> overlay;
+  std::unique_ptr<chu::constants::Overlay> overlay;
   void release();
 
  public:
@@ -34,6 +34,9 @@ class Host {
             bool compatible);
   void unload();
   bool constantsEnabled() const { return bool(overlay); }
+  void paintResult(QImage& frame) const {
+    if (overlay) overlay->paintResult(frame);
+  }
   void constants(const Game&, const Catalog&, bool on, bool persist);
   const Profile& profile() const { return saved; }
   void save(const Profile& next);

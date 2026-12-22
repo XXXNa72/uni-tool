@@ -3,6 +3,7 @@
 
 #include "core/core.h"
 #include <QImage>
+#include <QObject>
 #include <QString>
 #include <QRect>
 #include <atomic>
@@ -38,6 +39,7 @@ class Index {
                 TrackState* state = nullptr) const;
   Labels scan(TrackState& state,
               const std::function<QImage(QRect)>& read) const;
+  void paintResult(QImage& frame) const;
   size_t size() const { return entries.size(); }
 
  private:
@@ -52,7 +54,11 @@ class Index {
 };
 QImage readRegion(HDC sourceDC, QRect area, QSize client);
 void paint(QPainter& painter, const QRect& rect, const Label& label);
-std::unique_ptr<QObject> monitor(const Game& game, const Catalog& catalog);
+class Overlay : public QObject {
+ public:
+  virtual void paintResult(QImage& frame) const = 0;
+};
+std::unique_ptr<Overlay> monitor(const Game& game, const Catalog& catalog);
 }  // namespace chu::constants
 
 #endif  // UNI_TOOL_SRC_FEATURES_CONSTANTS_CONSTANTS_H_

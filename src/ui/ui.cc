@@ -37,10 +37,14 @@ QIcon appIcon() {
   return result;
 }
 }  // namespace
-Window::Window(Path base) : local(std::move(base)) {
+Window::Window(Path base)
+    : local(std::move(base)),
+      resultCapture([this](Path path) { resultSaved(std::move(path)); },
+                    [this](QImage& frame) { runtimeHost.paintResult(frame); }) {
   root = wide(preference(local / L"root.txt"));
   if (root.empty()) root = defaultRoot;
   launcher = wide(preference(local / L"launcher.txt"));
+  closeToTray = preference(local / L"close-to-tray.txt") != "0";
   setWindowTitle(productName);
   if (QApplication::windowIcon().isNull())
     QApplication::setWindowIcon(appIcon());
@@ -215,15 +219,10 @@ void Window::applyTheme() {
   }
 }
 
-void Window::setConstants(bool enabled, bool persist) {
-  if (enabled && !data->app.valid()) {
-    if (persist) fail(L"游戏版本不匹配，无法启用定数显示。");
-    return;
-  }
-  runtimeHost.constants(data->game, data->catalog, enabled, persist);
-}
 void Window::refresh() {
   if (loading.valid()) return;
+  resultCapture.stop();
+  captureError.clear();
   runtimeHost.unload();
   QPixmapCache::clear();
   data.reset();
@@ -248,6 +247,8 @@ void Window::finish() {
     data = loading.get();
     root = data->game.root;
     runtimeHost.load(local, data->game, data->catalog, data->app.valid());
+    if (preference(local / L"result-capture.txt") == utf8(root.wstring()))
+      resultCapture.start(data->game);
   } catch (const GameNotFound& e) {
     gameNotFound = true;
     error = QString::fromUtf8(e.what());
@@ -386,13 +387,6 @@ bool Window::confirm(QString title, QString message) {
   box.setDefaultButton(cancel);
   box.exec();
   return box.clickedButton() == ok;
-}
-void Window::closeEvent(QCloseEvent* e) {
-  if (dirty() && !confirm(QString("退出 %1").arg(productName),
-                          "还有未保存的更改，确定放弃并退出？"))
-    e->ignore();
-  else
-    e->accept();
 }
 void Window::chooseRoot() {
   Path p = pickFolder(handle(), root);

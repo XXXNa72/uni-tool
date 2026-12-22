@@ -2,6 +2,7 @@
 #include <QDialog>
 #include <QDoubleSpinBox>
 #include <QGridLayout>
+#include <QScopeGuard>
 #include <QSignalBlocker>
 #include <cmath>
 
@@ -48,25 +49,28 @@ void Window::runtimePanel(QVBoxLayout* parent) {
   runtimeRow->addWidget(edit);
   layout->addLayout(runtimeRow);
   layout->addWidget(line());
-  auto exact = new Toggle(
-      "显示谱面定数", runtimeHost.constantsEnabled(), [this](bool on) {
-        try {
-          setConstants(on, true);
-          updateStatus(on ? "已开启定数显示，请保持工具运行"
-                          : "已关闭定数显示");
-        } catch (...) {
-          if (auto* toggle = findChild<QAbstractButton*>("chartConstants")) {
-            const QSignalBlocker block(toggle);
-            toggle->setChecked(runtimeHost.constantsEnabled());
-          }
-          throw;
-        }
-      });
+  auto exact = new Toggle("显示谱面定数", runtimeHost.constantsEnabled(),
+                          [this](bool on) { setConstants(on); });
   exact->setObjectName("chartConstants");
   exact->setEnabled(data->app.valid());
   exact->setToolTip(QString("保持 %1 运行。只读取前台游戏窗口中的曲卡区域。")
                         .arg(productName));
   option(layout, "显示谱面定数", "即时生效，需保持工具运行。", exact, true);
+}
+
+void Window::setConstants(bool enabled) {
+  const auto sync = qScopeGuard([this] {
+    if (page != ModPage) return;
+    auto* toggle = scroll->widget()->findChild<QAbstractButton*>("chartConstants");
+    if (toggle) {
+      const QSignalBlocker block(toggle);
+      toggle->setChecked(runtimeHost.constantsEnabled());
+    }
+  });
+  if (enabled && !data->app.valid())
+    fail(L"游戏版本不匹配，无法启用定数显示。");
+  runtimeHost.constants(data->game, data->catalog, enabled, true);
+  updateStatus(enabled ? "已开启定数显示，请保持工具运行" : "已关闭定数显示");
 }
 
 void Window::editRuntime() {

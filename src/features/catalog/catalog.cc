@@ -461,10 +461,60 @@ void Window::packages() {
     list->setCellWidget(i, 4, actions);
   }
 }
+void Window::resultSaved(Path path) {
+  if (!data) return;
+  if (path.empty()) {
+    captureError = "未能保存本次截图。请检查截图目录是否可写、磁盘空间是否充足。";
+  } else {
+    if (path.parent_path() != data->game.screens) return;
+    auto& photos = data->catalog.photos;
+    auto pos = std::lower_bound(photos.begin(), photos.end(), path,
+                                std::greater<Path>());
+    if (pos == photos.end() || *pos != path) photos.insert(pos, path);
+    photoPage = 0;
+    captureError.clear();
+  }
+  // Keep pending edits on other pages intact. No game rescan or popup.
+  if (page == Gallery) navigate(Gallery);
+  updateStatus(path.empty() ? "结算截图保存失败" : "已保存结算截图");
+}
+
+void Window::openScreenshots() {
+  capture::ensureScreenshotDirectory(data->game.screens);
+  open(data->game.screens);
+}
+void Window::setResultCapture(bool enabled) {
+  try {
+    if (enabled) capture::ensureScreenshotDirectory(data->game.screens);
+    saveText(local / L"result-capture.txt",
+             enabled ? utf8(data->game.root.wstring()) : "");
+  } catch (const std::exception&) {
+    if (page == Gallery) navigate(Gallery);
+    fail(L"无法保存自动截图设置，请检查工具和截图目录是否可写。");
+  }
+  if (enabled)
+    resultCapture.start(data->game);
+  else
+    resultCapture.stop();
+  captureError.clear();
+  if (page == Gallery) navigate(Gallery);
+  updateStatus(enabled ? "已开启结算自动截图" : "已关闭结算自动截图");
+}
 void Window::gallery() {
   const auto& all = data->catalog.photos;
   section("游戏截图", "按文件名倒序显示。点击缩略图可查看原图。",
-          "打开截图目录", [this] { open(data->game.screens); });
+          "打开截图目录", [this] { openScreenshots(); });
+  auto card = box();
+  auto options = column(card);
+  auto toggle = new Toggle("结算自动截图", resultCapture.enabled(),
+                           [this](bool on) { setResultCapture(on); });
+  toggle->setObjectName("autoResultCapture");
+  option(options, "结算自动截图",
+         "保持工具运行，游戏在前台时，每首乐曲结算后自动保存一张 PNG。",
+         toggle, true);
+  content->addWidget(card);
+  if (!captureError.isEmpty())
+    content->addWidget(label(captureError, "alert"));
   if (all.empty()) {
     content->addWidget(label("没有找到 PNG 或 JPG 截图。", "hint"));
     return;

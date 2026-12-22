@@ -18,6 +18,8 @@ set(chu_sources
     src/features/audio/audio.cc
     src/features/audio/music_cue.cc
     src/features/backups/history.cc
+    src/features/capture/game_window.cc
+    src/features/capture/results.cc
     src/features/catalog/catalog.cc
     src/features/catalog/library.cc
     src/features/charts/chart.cc
@@ -33,6 +35,7 @@ set(chu_sources
     src/features/unlock/panel.cc
     src/features/unlock/unlock.cc
     src/ui/task_dialog.cc
+    src/ui/tray.cc
     src/ui/ui.cc
 )
 set(chu_tests_sources
@@ -45,9 +48,11 @@ set(chu_tests_sources
     tests/ui/preview_test.cc
     tests/ui/settings_test.cc
     tests/ui/startup_test.cc
+    tests/ui/tray_test.cc
     tests/unit/charts_test.cc
     tests/unit/config_test.cc
     tests/unit/constants_test.cc
+    tests/unit/results_test.cc
 )
 set(runtime_dll "${CMAKE_SOURCE_DIR}/build/runtime/CHURuntime.dll")
 find_program(CHU_PS NAMES pwsh powershell REQUIRED)

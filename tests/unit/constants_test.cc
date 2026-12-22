@@ -1,5 +1,7 @@
 #include "support.h"
+#include "features/capture/game_window.h"
 #include "features/constants/constants.h"
+#include "features/mods/mod_host.h"
 #include <QPainter>
 #include <cmath>
 
@@ -68,6 +70,23 @@ void constantTests() {
               {x + 270, 564});
   }
   paintCard({1373, 51, 116, 116}, {1751, 41, 96, 22}, {1774, 51}, {1637, 51});
+  for (const auto size : {QSize(1920, 1080), QSize(1280, 720)}) {
+    const auto native =
+        frame.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    auto shot = native;
+    mods::Host disabled;
+    disabled.paintResult(shot);
+    check(shot == native, "disabled overlay keeps the game level");
+    index.paintResult(shot);
+    auto expected = native;
+    const QRect box = capture::physicalRect({1753, 63, 92, 54}, size);
+    QPainter p(&expected);
+    p.setClipRect(box);
+    paint(p, box, {{}, "13.7", 2071, 3, 247});
+    p.end();
+    check(shot != native && shot == expected,
+          "result only changes the level box at native resolution");
+  }
   for (auto area : {selectionArea, trackArea}) {
     const auto region = frame.copy(area);
     const auto dc = CreateCompatibleDC(nullptr);
@@ -252,6 +271,9 @@ void constantTests() {
   duplicate.id = 3000;
   duplicate.constants[3] = L"13.9";
   index.add(jacket, duplicate);
+  auto uncertain = frame;
+  index.paintResult(uncertain);
+  check(uncertain == frame, "no stale constant on an ambiguous result");
   check(index.detect(frame.copy(trackArea), trackArea).empty(),
         "ambiguous jackets ignored");
   frame.fill(Qt::black);

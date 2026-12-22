@@ -15,7 +15,10 @@
 #include <future>
 #include "core/core.h"
 #include "features/audio/music_cue.h"
+#include "features/capture/results.h"
 #include "features/mods/mod_host.h"
+
+class QSystemTrayIcon;
 
 namespace chu {
 struct Data {
@@ -54,6 +57,7 @@ QString configDiff(const Game& g, const Ini& pending);
 class Window : public QWidget {
  public:
   explicit Window(Path base);
+  void enableTray();
   void refresh();
   void finish();
   void navigate(Page p);
@@ -65,9 +69,14 @@ class Window : public QWidget {
   std::vector<int> filtered;
 
  protected:
+  void showEvent(QShowEvent* event) override;
   void closeEvent(QCloseEvent* event) override;
 
  private:
+  QSystemTrayIcon* tray{};
+  bool closeToTray = true;
+  void restoreWindow();
+  bool confirmExit();
   bool confirm(QString, QString);
   void applyTheme();
   void chooseRoot();
@@ -86,6 +95,9 @@ class Window : public QWidget {
   void packages();
   void resources();
   void gallery();
+  void openScreenshots();
+  void setResultCapture(bool enabled);
+  void resultSaved(Path path);
   void history();
   void section(QString title, QString hint, QString action = {},
                std::function<void()> fn = {});
@@ -97,9 +109,11 @@ class Window : public QWidget {
   QTimer poll;
   QComboBox* themeMode{};
   mods::Host runtimeHost;
+  capture::ResultCapture resultCapture;
+  QString captureError;
   void runtimePanel(QVBoxLayout* parent);
   void editRuntime();
-  void setConstants(bool enabled, bool persist);
+  void setConstants(bool enabled);
   QScrollArea* scroll{};
   QVBoxLayout* content{};
   std::array<QPushButton*, PageCount> nav{};
