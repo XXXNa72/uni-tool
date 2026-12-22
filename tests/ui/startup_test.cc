@@ -62,28 +62,51 @@ static void gameFolderTests() {
         "unreadable settings keep diagnostics separate from the guidance");
 }
 
-void startupTests() {
-  int swings = 0;
-  double previous = 0;
-  for (int ms = 0; ms <= greeting::durationMs + 1000; ++ms) {
-    const auto current = greeting::wave(ms);
-    if (previous < .99 && current >= .99) ++swings;
-    previous = current;
-  }
-  check(swings == 2 && previous == 1.,
-        "two outward waves, holding the last pose");
-  check(greeting::durationMs == 1950 &&
-            greeting::waveEndMs + greeting::wristLagMs < greeting::durationMs,
+static void greetingMotionTests() {
+  using namespace greeting;
+  check(durationMs == 1950 && waveEndMs + wristLagMs < durationMs,
         "second wrist peak must arrive before the unchanged splash deadline");
-  for (double t : {0., 172.5, 345., 517.5, 690., 862.5, 1035.}) {
-    const double reference = .5 - .5 * std::cos(6.283185307179586 * t / 690.);
-    check(std::abs(greeting::wave(greeting::waveStartMs + t / .64) -
-                   reference) < 1e-8,
-          "wave must run at 0.8 times the previous speed");
+  check(wave(0) == 0. && wave(firstPeakMs) > wave(waveEndMs) &&
+            wave(waveEndMs) - wave(returnMs) > .5 && wave(returnMs) >= 0.,
+        "a full first wave and a lighter second wave after a clear return");
+  for (int ms : {waveStartMs, firstPeakMs, returnMs, waveEndMs}) {
+    check(std::abs(wave(ms) - wave(ms - 1)) < .0001 &&
+              std::abs(wave(ms + 1) - wave(ms)) < .0001,
+          "ease to rest on both sides of each turn");
   }
-  check(greeting::wave(greeting::waveEndMs - 1.) > .9999 &&
-            greeting::wave(greeting::durationMs - greeting::wristLagMs) == 1.,
-        "wrist must settle without snapping back at the end");
+
+  int blinks = 0, blinkMs = 0, closedMs = 0;
+  bool smoothWave = true, direction = true, smoothBlink = true;
+  for (int ms = 1; ms <= durationMs; ++ms) {
+    const double step = wave(ms) - wave(ms - 1);
+    smoothWave &= std::abs(step) < .005;
+    if (ms <= waveStartMs || ms > waveEndMs)
+      direction &= step == 0.;
+    else if (ms > firstPeakMs && ms <= returnMs)
+      direction &= step <= 0.;
+    else
+      direction &= step >= 0.;
+
+    const double lids = blink(ms);
+    const double previous = blink(ms - 1);
+    smoothBlink &= lids >= 0. && lids <= 1. && std::abs(lids - previous) < .04;
+    if (lids > 0.) {
+      smoothBlink &= ms > firstPeakMs && ms < returnMs;
+      if (previous == 0.) ++blinks;
+      ++blinkMs;
+      if (lids >= .99) ++closedMs;
+    }
+  }
+  check(smoothWave, "no sudden jumps in the wave");
+  check(direction, "two outward strokes, one return and holds at both ends");
+  check(smoothBlink, "eyelids close and reopen smoothly during the nod");
+  check(blinks == 1 && blinkMs < 300 && closedMs >= 16 &&
+            blink(0) == 0. && blink(durationMs) == 0.,
+        "one brief visible blink with eyes open at both ends");
+}
+
+void startupTests() {
+  greetingMotionTests();
   QDir().mkpath("build/views");
   gameFolderTests();
   QTemporaryDir scratch(QDir::currentPath() + "/build/appearance-XXXXXX");
@@ -114,7 +137,7 @@ void startupTests() {
   }
   mode->setCurrentIndex(0);
   QImage lastFrame;
-  for (int ms : {0, 75, 614, 970, 1153, 1692, 1900}) {
+  for (int ms : {0, 75, 614, 785, 835, 915, 970, 1153, 1692, 1900}) {
     QImage frame(greeting::width, greeting::height,
                  QImage::Format_ARGB32_Premultiplied);
     frame.fill(Qt::transparent);

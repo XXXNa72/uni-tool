@@ -13,38 +13,119 @@ double smooth(double a, double b, double x) {
   const double u = std::clamp((x - a) / (b - a), 0., 1.);
   return u * u * (3. - 2. * u);
 }
+}  // namespace
+
+double wave(double ms) {
+  // Each stroke turns with zero velocity. The hand travels a little faster
+  // on the way out and takes its time coming back across the shoulder.
+  return smooth(waveStartMs, firstPeakMs, ms) -
+         .94 * smooth(firstPeakMs, returnMs, ms) +
+         .76 * smooth(returnMs, waveEndMs, ms);
+}
+
+double blink(double ms) {
+  // The lids close quickly on the nod and take longer to reopen.
+  return smooth(748, 820, ms) - smooth(855, 978, ms);
+}
+
+namespace {
 struct Pose {
-  double lift, swing, smile, drift, turn, wrist, shoulder, release;
+  double swing, wrist, curl, follow, smile, lids;
+  double turn, lean, height, hair, drift, floatX;
   QTransform upper;
   explicit Pose(double ms) {
-    // Start with the hand already raised, avoiding a rushed lift or drop.
-    release = smooth(waveEndMs + wristLagMs, durationMs, ms);
-    lift = .96 + .04 * smooth(0, waveStartMs, ms) - .06 * release;
-    swing = wave(ms);
-    // Delay and soften the reaction at each joint. Sampling the same wave
-    // by time keeps the motion identical even when a frame is skipped.
-    const double lag = wavePeriodMs * .075;
-    const double follow = .70 * wave(ms - lag) + .30 * wave(ms - 1.6 * lag);
-    shoulder = .65 * wave(ms - 1.75 * lag) + .35 * wave(ms - 2.5 * lag);
-    shoulder *= 1. - .18 * release;
-    upper.translate(362, 244)
-        .rotate(5.1 * follow - 1.4 * release)
+    // Sample the chain at absolute times so a late frame never changes the
+    // motion. The elbow leads, then the forearm, palm and fingertips follow.
+    const double raise = smooth(0, 390, ms);
+    const double prepare = smooth(0, 120, ms) - smooth(120, 325, ms);
+    const double settle = smooth(1560, 1930, ms);
+    const double elbow = wave(ms + 84);
+    const double palm = wave(ms - wristLagMs);
+    const double tips = wave(ms - wristLagMs - 54);
+    swing = -3.5 + 3.1 * prepare - 15.8 * wave(ms) + 1.8 * settle;
+    wrist = 3. + 4.4 * prepare - 26. * palm + 2.6 * settle;
+    follow = 13. * (palm - tips);
+    curl = .9 * (1. - raise) + .55 * (1. - tips) + .36 * settle;
+    upper.translate(362, 244 + 13 * (1. - raise) - 3. * elbow + 5. * settle)
+        .rotate(4.6 * elbow - 1.7 * settle)
         .translate(-362, -244);
-    smile = (.58 + .42 * smooth(0, 315, ms)) *
-            (1. - .32 * smooth(1570, durationMs, ms));
-    drift = std::sin(ms * .0036);
-    turn = 1.2 - 5.2 * smooth(45, 540, ms) + 1.9 * wave(ms - 110. / waveSpeed) +
-           .7 * shoulder + 4.2 * smooth(1430, durationMs, ms);
-    wrist = wave(ms - wristLagMs);
+
+    // A single weight shift, with a small nod between the two waves.
+    const double nod = smooth(595, 872, ms) - smooth(872, 1210, ms);
+    lean = 1.1 - 2.9 * smooth(0, 565, ms) + 2.55 * smooth(640, 1490, ms) -
+           .55 * settle;
+    height = 6. - 10. * raise + 6. * nod + 3. * settle;
+    auto tilt = [](double t) {
+      return 2.6 - 7.1 * smooth(55, 620, t) + 8.4 * smooth(645, 1450, t) -
+             1.9 * smooth(1450, 1920, t);
+    };
+    turn = tilt(ms);
+    hair = 1.45 * (tilt(ms - 140) - turn);
+    lids = blink(ms);
+    smile = .26 + .72 * smooth(65, 415, ms) - .27 * nod -
+            .44 * smooth(1510, 1940, ms);
+    drift = std::sin(ms * .0044 - .55);
+    floatX = std::cos(ms * .0036 + .4);
   }
 };
-void piece(QPainter& p, const QImage& art, const QPainterPath& mask) {
+void piece(QPainter& p, const QImage& art, const QPainterPath& mask,
+           double sourceScale = 1.) {
   p.save();
   p.setClipPath(mask, Qt::IntersectClip);
   const auto area = mask.boundingRect();
-  p.drawImage(area, art, area);
+  p.drawImage(area, art, QRectF(area.topLeft() * sourceScale,
+                                area.size() * sourceScale));
   p.restore();
 }
+
+// Move the eyelids over the original irises. The eyes themselves remain fixed
+// in the head, including the highlights, throughout the blink.
+void eyelid(QPainter& p, QPointF center, bool right, double closed) {
+  if (closed <= 0.) return;
+  p.save();
+  p.translate(center);
+  p.rotate(right ? 6. : -6.);
+  if (right) p.scale(-1, 1);
+  p.setOpacity(smooth(0., .28, closed));
+  const QPointF outer(-16.7, .6 + 4.6 * closed);
+  const QPointF inner(11.2, -3.5 + 7.6 * closed);
+  QPainterPath lash(outer);
+  lash.cubicTo(-10, -12 + 10.1 * closed, 4, -13.4 + 10.4 * closed,
+               inner.x(), inner.y());
+  auto opening = lash;
+  opening.cubicTo(10 - 6 * closed, 11.8 - 14.8 * closed,
+                  -12 + 2 * closed, 16. - 17.9 * closed,
+                  outer.x(), outer.y());
+  QPainterPath lid;
+  lid.moveTo(-19.5, -2.);
+  lid.cubicTo(-12., -8., -9., -16., 2., -13.);
+  lid.quadTo(14., -10., 14., 0.);
+  lid.quadTo(15., 14., -3., 13.);
+  lid.quadTo(-18., 13., -19.5, -2.);
+  lid.addPath(opening);
+  QLinearGradient skin(0, -13.5, 0, 13.);
+  skin.setColorAt(0, QColor(252, 211, 219, 0));
+  skin.setColorAt(.12, QColor("#f3cad0"));
+  skin.setColorAt(.54, QColor("#ffdde3"));
+  skin.setColorAt(.88, QColor("#ffe4eb"));
+  skin.setColorAt(1, QColor(255, 228, 235, 0));
+  p.fillPath(lid, skin);
+  lash.cubicTo(5., -9.6 + 8.5 * closed, -5., -13. + 12.3 * closed,
+               -16., outer.y() + 1.8);
+  lash.lineTo(-19.6, outer.y() - 1.4);
+  lash.lineTo(-16.6, outer.y() - .4);
+  lash.lineTo(-17.7, outer.y() - 2.7);
+  lash.lineTo(-14.7, outer.y() - 2.);
+  QLinearGradient ink(-16., 0., 11., 0.);
+  ink.setColorAt(0., QColor("#412236"));
+  ink.setColorAt(.66, QColor("#59293d"));
+  ink.setColorAt(1., QColor("#a25968"));
+  p.setPen(QPen(QBrush(ink), .85, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  p.setBrush(ink);
+  p.drawPath(lash);
+  p.restore();
+}
+
 void head(QPainter& p, const QImage& art, const Pose& pose) {
   p.save();
   p.translate(452, 183);
@@ -66,8 +147,26 @@ void head(QPainter& p, const QImage& art, const Pose& pose) {
   hair.lineTo(358, 191);
   hair.lineTo(345, 156);
   hair.closeSubpath();
-  piece(p, art, hair);
-  // Animate only the smile, keeping the illustrated eyes intact.
+  // Let the loose ends trail a head turn. The overlap is inside the solid
+  // part of each lock so there is no exposed seam at a change of direction.
+  auto lock = [&](QRectF bounds, QPointF root, double angle) {
+    p.save();
+    p.translate(root);
+    p.rotate(angle);
+    p.translate(-root);
+    p.setClipRect(bounds, Qt::IntersectClip);
+    piece(p, art, hair);
+    p.restore();
+  };
+  lock({341, 96, 49, 117}, {388, 104}, pose.hair);
+  lock({513, 94, 64, 122}, {514, 102}, pose.hair * .86);
+  QPainterPath fixed;
+  fixed.setFillRule(Qt::WindingFill);
+  fixed.addRect(343, -1, 224, 101);
+  fixed.addRect(385, 98, 133, 117);
+  piece(p, art, hair.intersected(fixed));
+  eyelid(p, {428.2, 129}, false, pose.lids);
+  eyelid(p, {475.2, 131.5}, true, pose.lids);
   p.save();
   p.translate(450, 160);
   p.scale(.84, .10 + .84 * pose.smile);
@@ -89,8 +188,8 @@ void head(QPainter& p, const QImage& art, const Pose& pose) {
 }
 void companion(QPainter& p, const QImage& art, const Pose& pose) {
   p.save();
-  p.translate(179 - 4 * pose.drift, 236 + 6 * pose.drift);
-  p.rotate(4 * pose.drift - 5.);
+  p.translate(173 + 5 * pose.floatX, 236 - 9 * pose.drift);
+  p.rotate(4 * pose.floatX - 5.);
   p.scale(.48, .48);
   p.translate(-235, -186);
   QPainterPath mask;
@@ -133,11 +232,10 @@ void torso(QPainter& p, const QImage& art) {
 // The illustrated forearm is a separate texture. Keep the round lower fold
 // attached at the elbow and articulate the hand just above the glove seam.
 void sleeve(QPainter& p, const QImage& texture, const Pose& pose) {
-  const double rest = 1. - pose.lift;
   p.save();
-  p.translate(pose.upper.map(QPointF(314 - 11 * pose.lift, 306 + 22 * rest)));
+  p.translate(pose.upper.map(QPointF(303, 306)));
   p.scale(.277, .277);
-  p.rotate(-2. - 12.5 * pose.swing - 20. * rest + 2.4 * pose.release);
+  p.rotate(pose.swing);
   p.translate(-202, -655);
   QPainterPath outer;
   outer.moveTo(0, 257);
@@ -151,7 +249,7 @@ void sleeve(QPainter& p, const QImage& texture, const Pose& pose) {
   outer.lineTo(247, 850);
   outer.lineTo(0, 850);
   outer.closeSubpath();
-  piece(p, texture, outer);
+  piece(p, texture, outer, .5);
   // A narrow wrist behind the glove, partly hidden inside the cuff.
   QLinearGradient skin(207, 284, 203, 355);
   skin.setColorAt(0, QColor("#f5bec9"));
@@ -160,11 +258,40 @@ void sleeve(QPainter& p, const QImage& texture, const Pose& pose) {
   p.setBrush(skin);
   p.drawRoundedRect(QRectF(204, 275, 61, 60), 19, 19);
   p.translate(236, 294);
-  p.rotate(3. - 23. * pose.wrist - 9. * rest + 2.7 * pose.release);
+  p.rotate(pose.wrist);
   p.translate(-236, -294);
+  // Rotate at the glove openings rather than stretching the palm. The outer
+  // fingers relax most, and fan out slightly as the wrist reverses.
+  auto finger = [&](QPointF base, double curl, const QPolygonF& outline) {
+    QPainterPath tip;
+    tip.addPolygon(outline);
+    p.save();
+    p.translate(base);
+    p.rotate(curl * pose.curl + pose.follow);
+    p.translate(-base);
+    piece(p, texture, tip, .5);
+    p.restore();
+  };
+  finger({211, 165}, 4.1,
+         {{140, 74}, {187, 64}, {230, 159}, {198, 176}});
+  finger({245, 151}, 1.4,
+         {{201, 25}, {262, 25}, {261, 151}, {231, 156}});
+  finger({278, 148}, -.85,
+         {{264, 20}, {309, 23}, {293, 153}, {262, 148}});
+  finger({311, 162}, -3.8,
+         {{328, 53}, {378, 57}, {325, 173}, {295, 156}});
   QPainterPath hand;
-  hand.moveTo(111, 11);
-  hand.lineTo(368, 11);
+  hand.moveTo(178, 164);
+  hand.lineTo(215, 154);
+  hand.lineTo(231, 165);
+  hand.lineTo(229, 145);
+  hand.lineTo(260, 140);
+  hand.lineTo(261, 157);
+  hand.lineTo(264, 139);
+  hand.lineTo(293, 143);
+  hand.lineTo(292, 162);
+  hand.lineTo(302, 146);
+  hand.lineTo(337, 162);
   hand.lineTo(399, 183);
   hand.lineTo(397, 218);
   hand.lineTo(350, 255);
@@ -174,12 +301,11 @@ void sleeve(QPainter& p, const QImage& texture, const Pose& pose) {
   hand.lineTo(180, 284);
   hand.lineTo(101, 278);
   hand.closeSubpath();
-  piece(p, texture, hand);
+  piece(p, texture, hand, .5);
   p.restore();
 }
 
 void upperArm(QPainter& p, const Pose& pose) {
-  const double d = 22 * (1. - pose.lift);
   p.save();
   QLinearGradient fabric(363, 262, 345, 355);
   fabric.setColorAt(0, QColor("#eaeaff"));
@@ -193,9 +319,9 @@ void upperArm(QPainter& p, const Pose& pose) {
   // same elbow transform that carries the forearm texture.
   upper.moveTo(339, 248);
   upper.quadTo(pose.upper.map(QPointF(319, 264)),
-               pose.upper.map(QPointF(297, 292 + d)));
-  upper.lineTo(pose.upper.map(QPointF(299, 348 + d)));
-  upper.cubicTo(pose.upper.map(QPointF(337, 381 + d)), QPointF(394, 336),
+               pose.upper.map(QPointF(297, 292)));
+  upper.lineTo(pose.upper.map(QPointF(299, 348)));
+  upper.cubicTo(pose.upper.map(QPointF(337, 381)), QPointF(394, 336),
                 QPointF(390, 266));
   upper.lineTo(382, 245);
   upper.closeSubpath();
@@ -206,7 +332,12 @@ void upperArm(QPainter& p, const Pose& pose) {
 
 UniRig::UniRig() {
   art = embeddedPng(101);
-  waving = embeddedPng(102);
+  const auto glove = embeddedPng(102);
+  // At window scale the source is reduced almost fivefold. Prefilter before
+  // rotating, otherwise thin finger outlines shimmer from frame to frame.
+  if (glove.size() == QSize(402, 850))
+    waving = glove.scaled(201, 425, Qt::IgnoreAspectRatio,
+                          Qt::SmoothTransformation);
   if (art.size() != QSize(860, 960)) art = {};
 }
 void UniRig::paint(QPainter& p, double ms, QPointF origin, double scale) const {
@@ -216,11 +347,9 @@ void UniRig::paint(QPainter& p, double ms, QPointF origin, double scale) const {
   p.translate(origin);
   p.scale(scale, scale);
   companion(p, art, pose);
-  p.translate(0, 5 * (1. - smooth(0, 345, ms)) + 1.6 * pose.drift);
-  // A small lean from the waist moves the shoulder by roughly three pixels.
-  // The neck counter-rotates in Pose::turn, keeping the face steady.
+  p.translate(0, pose.height);
   p.translate(452, 449);
-  p.rotate(-.85 * pose.shoulder);
+  p.rotate(pose.lean);
   p.translate(-452, -449);
   upperArm(p, pose);
   torso(p, art);

@@ -9,15 +9,14 @@
 namespace chu {
 class Window;
 namespace greeting {
-// Two outward waves with a single return. Hold the second peak through the cut.
-inline constexpr double waveSpeed = 0.8 * 0.8;
-inline constexpr int waveStartMs = 75;
-inline constexpr double wavePeriodMs = 690.0 / waveSpeed;
-inline constexpr double waveEndMs = waveStartMs + 1.5 * wavePeriodMs;
-inline constexpr double wristLagMs = 42.0 / waveSpeed;
+// The first sweep opens the greeting. The second is a lighter flick.
+inline constexpr int waveStartMs = 100, firstPeakMs = 575;
+inline constexpr int returnMs = 1100, waveEndMs = 1550;
+inline constexpr int wristLagMs = 72;
 inline constexpr int durationMs = 1950;
 static_assert(waveEndMs + wristLagMs < durationMs && durationMs < 2000);
 double wave(double ms);
+double blink(double ms);
 inline constexpr int width = 736, height = 398;
 void paintFrame(QPainter& p, UniRig& uni, int ms);
 }  // namespace greeting

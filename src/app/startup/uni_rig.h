@@ -11,7 +11,7 @@ class UniRig {
  public:
   UniRig();
   bool ready() const {
-    return !art.isNull() && waving.size() == QSize(402, 850);
+    return !art.isNull() && !waving.isNull();
   }
   void paint(QPainter& p, double ms, QPointF origin, double scale) const;
 

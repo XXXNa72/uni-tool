@@ -9,12 +9,6 @@
 #include <cmath>
 
 namespace chu {
-double greeting::wave(double ms) {
-  if (ms <= waveStartMs) return 0.;
-  if (ms >= waveEndMs) return 1.;
-  const double cycle = (ms - waveStartMs) / wavePeriodMs;
-  return .5 - .5 * std::cos(6.283185307179586 * cycle);
-}
 namespace {
 void glint(QPainter& p, QPointF pos, double radius, double angle, QColor ink) {
   QPainterPath shape;
@@ -113,7 +107,25 @@ void greeting::paintFrame(QPainter& p, UniRig& uni, int ms) {
     glint(p, points[i], 3. + 8. * pulse, i < 2 ? -24. : 8.,
           QColor(255, 255, 255, int(215 * pulse)));
   }
-  uni.paint(p, elapsed, {24., 72.}, .765);
+  // At normal desktop DPI render the moving artwork at 2x before reducing
+  // it. This preserves thin moving outlines without resampling the backdrop.
+  const QPointF origin(24., 72.);
+  if (p.deviceTransform().m11() < 1.5) {
+    const QRect layer(86, 48, 470, 340);
+    QImage high(layer.size() * 2, QImage::Format_ARGB32_Premultiplied);
+    high.fill(Qt::transparent);
+    QPainter detail(&high);
+    detail.setRenderHints(p.renderHints());
+    detail.setPen(Qt::NoPen);
+    detail.scale(2., 2.);
+    uni.paint(detail, elapsed, origin - layer.topLeft(), .765);
+    detail.end();
+    const auto target = p.deviceTransform().mapRect(QRectF(layer)).size().toSize();
+    p.drawImage(layer, high.scaled(target, Qt::IgnoreAspectRatio,
+                                   Qt::SmoothTransformation));
+  } else {
+    uni.paint(p, elapsed, origin, .765);
+  }
   startupStatus(p, elapsed / double(durationMs));
   p.restore();
 }
