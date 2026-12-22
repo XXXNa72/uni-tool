@@ -10,6 +10,58 @@
 #include <iostream>
 
 namespace chu::tests {
+static void gameFolderTests() {
+  QTemporaryDir scratch(QDir::currentPath() + "/build/game-folder-XXXXXX");
+  check(scratch.isValid(), "isolated game folder settings");
+  Window w(scratch.path().toStdWString());
+  w.setAttribute(Qt::WA_DontShowOnScreen);
+  w.root = w.local / L"game";
+  auto scan = [&] {
+    w.refresh();
+    w.loading.wait();
+    w.finish();
+    w.show();
+    settle();
+  };
+  auto buttonCount = [&](const QString& text) {
+    int count = 0;
+    for (auto* b : w.findChildren<QPushButton*>())
+      if (b->isVisible() && b->isEnabled() && b->text() == text) ++count;
+    return count;
+  };
+  auto pageText = [&] {
+    QString text;
+    auto* page = w.findChild<QScrollArea*>()->widget();
+    for (auto* l : page->findChildren<QLabel*>()) text += l->text();
+    return text;
+  };
+  scan();
+  const auto missing = pageText();
+  check(!w.data && missing.contains("没找到游戏文件夹") &&
+            missing.contains("选择目录") && !missing.contains("segatools.ini") &&
+            buttonCount("选择目录") == 1 && buttonCount("刷新") == 1,
+        "missing game folder offers a single folder picker");
+
+  const auto bin = w.root / L"bin";
+  fs::create_directories(bin);
+  for (const auto& folder : {w.root, bin}) {
+    try {
+      Game candidate(folder);
+      fail(L"accepted an empty game folder");
+    } catch (const GameNotFound& e) {
+      check(QString::fromUtf8(e.what()).contains("请选择游戏所在的文件夹"),
+            "invalid folder picker guidance");
+    }
+  }
+  saveText(bin / iniName, "");
+  scan();
+  const auto invalid = pageText();
+  check(!w.data && !w.error.isEmpty() && !invalid.contains(w.error) &&
+            !invalid.contains("没找到游戏文件夹") &&
+            buttonCount("查看详情") == 1,
+        "unreadable settings keep diagnostics separate from the guidance");
+}
+
 void startupTests() {
   int swings = 0;
   double previous = 0;
@@ -33,6 +85,7 @@ void startupTests() {
             greeting::wave(greeting::durationMs - greeting::wristLagMs) == 1.,
         "wrist must settle without snapping back at the end");
   QDir().mkpath("build/views");
+  gameFolderTests();
   QTemporaryDir scratch(QDir::currentPath() + "/build/appearance-XXXXXX");
   check(scratch.isValid(), "isolated startup test settings");
   Window w(scratch.path().toStdWString());

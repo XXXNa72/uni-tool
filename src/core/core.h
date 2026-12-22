@@ -56,6 +56,10 @@ struct Ini {
   ServerSettings server() const;
   Ini withServer(const ServerSettings& values, bool syncAime) const;
 };
+struct GameNotFound : std::runtime_error {
+  GameNotFound()
+      : std::runtime_error("在这里没找到游戏。请选择游戏所在的文件夹。") {}
+};
 struct Game {
   Path root, bin, options, base, screens;
   S version, original;

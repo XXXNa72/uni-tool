@@ -131,7 +131,10 @@ Game::Game(Path p) {
   if (p.filename().empty()) p = p.parent_path();
   root = lower(p.filename()) == L"bin" ? p.parent_path() : p;
   bin = root / L"bin";
-  original = readText(bin / iniName);
+  const auto config = bin / iniName;
+  std::error_code ec;
+  if (!fs::exists(config, ec) && !ec) throw GameNotFound();
+  original = readText(config);
   if (original.empty() || original.find('\0') != S::npos)
     fail(L"segatools.ini 为空或编码不受支持。");
   ini.text = original;

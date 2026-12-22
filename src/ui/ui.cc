@@ -228,6 +228,7 @@ void Window::refresh() {
   QPixmapCache::clear();
   data.reset();
   error.clear();
+  gameNotFound = false;
   filtered.clear();
   songPage = photoPage = 0;
   loading = std::async(std::launch::async, [path = root] {
@@ -247,6 +248,9 @@ void Window::finish() {
     data = loading.get();
     root = data->game.root;
     runtimeHost.load(local, data->game, data->catalog, data->app.valid());
+  } catch (const GameNotFound& e) {
+    gameNotFound = true;
+    error = QString::fromUtf8(e.what());
   } catch (const std::exception& e) {
     error = QString::fromUtf8(e.what());
   }
@@ -309,9 +313,17 @@ void Window::navigate(Page p) {
         progress->setRange(0, 0);
         progress->setFixedHeight(5);
         content->addWidget(progress);
-      } else
-        section("无法打开游戏目录", error, "选择目录",
-                [this] { chooseRoot(); });
+      } else if (gameNotFound) {
+        section("没找到游戏文件夹",
+                "点击右上角的「选择目录」，选中游戏所在的文件夹。");
+      } else {
+        section("暂时无法打开游戏文件夹",
+                "请检查游戏文件是否完整，然后点击右上角的「刷新」重试。");
+        auto details = button("查看详情", [this] {
+          QMessageBox::information(this, "读取详情", error);
+        });
+        content->addWidget(details, 0, Qt::AlignLeft);
+      }
     } else
       switch (page) {
         case Home:
@@ -385,12 +397,25 @@ void Window::closeEvent(QCloseEvent* e) {
 void Window::chooseRoot() {
   Path p = pickFolder(handle(), root);
   if (p.empty()) return;
-  Game candidate(p);
-  if (candidate.root != root) {
+  Path selected;
+  try {
+    selected = Game(p).root;
+  } catch (const GameNotFound&) {
+    throw;  // The standard button handler shows the folder selection hint.
+  } catch (const std::exception& e) {
+    QMessageBox box(QMessageBox::Warning, productName,
+                    "暂时无法打开这个文件夹。请检查游戏文件是否完整，"
+                    "或选择其他文件夹。",
+                    QMessageBox::Ok, this);
+    box.setDetailedText(QString::fromUtf8(e.what()));
+    box.exec();
+    return;
+  }
+  if (selected != root) {
     saveText(local / L"launcher.txt", "");
     launcher.clear();
-    saveText(local / L"root.txt", utf8(candidate.root));
-    root = candidate.root;
+    saveText(local / L"root.txt", utf8(selected));
+    root = selected;
     query.clear();
     pack.clear();
     genre.clear();

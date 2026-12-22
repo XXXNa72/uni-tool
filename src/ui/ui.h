@@ -87,6 +87,7 @@ class Window : public QWidget {
   void open(const Path&);
   HWND handle() { return reinterpret_cast<HWND>(winId()); }
   Page page = Home;
+  bool gameNotFound = false;
   QTimer poll;
   QComboBox* themeMode{};
   mods::Host runtimeHost;
