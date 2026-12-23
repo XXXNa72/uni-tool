@@ -16,7 +16,7 @@ try {
     $env:PATH="$vc\bin\Hostx64\x86;$vc\bin\Hostx64\x64;$sdk\bin\$ver\x64;$env:PATH"
     $env:INCLUDE="$vc\include;$sdk\Include\$ver\ucrt;$sdk\Include\$ver\um;$sdk\Include\$ver\shared"
     $env:LIB="$vc\lib\x86;$sdk\Lib\$ver\ucrt\x86;$sdk\Lib\$ver\um\x86"
-    $flags=@('/nologo','/TP','/std:c++17','/permissive-','/Zc:__cplusplus','/utf-8','/EHsc','/O2','/W4','/MD','/DUNICODE','/D_UNICODE','/DNOMINMAX','/D_WIN32_WINNT=0x0A00','/Isrc')
+    $flags=@('/nologo','/TP','/std:c++20','/permissive-','/Zc:__cplusplus','/utf-8','/EHsc','/O2','/W4','/MD','/DUNICODE','/D_UNICODE','/DNOMINMAX','/D_WIN32_WINNT=0x0A00','/Isrc')
     & "$vc\bin\Hostx64\x86\cl.exe" @flags /LD src\runtime\reader.cc "/Fo:$out\reader.obj" "/Fe:$out\CHURuntime.dll"
     if($LASTEXITCODE){throw 'Failed to compile x86 runtime'}
     if($Test){

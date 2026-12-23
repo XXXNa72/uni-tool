@@ -4,6 +4,7 @@
 #include <tuple>
 #include <limits>
 #include <iterator>
+#include <span>
 
 namespace chu {
 namespace {
@@ -35,11 +36,8 @@ struct Row {
     return n;
   }
 };
-template <class T>
-const Tempo& tempoAt(const std::vector<Tempo>& all, double value, T key) {
-  auto i =
-      std::upper_bound(all.begin(), all.end(), value,
-                       [key](double n, const Tempo& t) { return n < t.*key; });
+const Tempo& tempoAt(std::span<const Tempo> all, double value, auto key) {
+  const auto i = std::ranges::upper_bound(all, value, {}, key);
   return i == all.begin() ? all.front() : *std::prev(i);
 }
 bool lane(double l, double w) {
@@ -218,9 +216,7 @@ Chart Chart::parse(std::string_view text) {
   }
   meters.emplace(0, Meter{});
   for (auto& entry : meters) out.meters.push_back(entry.second);
-  std::stable_sort(
-      out.notes.begin(), out.notes.end(),
-      [](const ChartNote& a, const ChartNote& b) { return a.start < b.start; });
+  std::ranges::stable_sort(out.notes, {}, &ChartNote::start);
   // SLC/SXC describe intermediate slide segments. Only draw a new head when a
   // path begins.
   std::map<std::tuple<int, double, double>, int> joins;
@@ -249,7 +245,7 @@ Chart Chart::parse(std::string_view text) {
   if (!std::isfinite(out.lastMs) || out.lastMs > 7200000 ||
       out.lastMs < out.firstMs)
     fail(L"谱面时长异常。");
-  std::sort(out.onsets.begin(), out.onsets.end());
+  std::ranges::sort(out.onsets);
   for (double pos : out.onsets) {
     auto bin = int(std::clamp(pos / (out.lastMs + 1000), 0., .9999) *
                    out.density.size());
@@ -349,10 +345,7 @@ std::vector<JudgmentBand> Chart::judgmentBands(
       first = last;
     }
   }
-  std::sort(bands.begin(), bands.end(),
-            [](const JudgmentBand& a, const JudgmentBand& b) {
-              return a.noteIndex < b.noteIndex;
-            });
+  std::ranges::sort(bands, {}, &JudgmentBand::noteIndex);
   return bands;
 }
 }  // namespace chu

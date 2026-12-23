@@ -14,14 +14,18 @@ W chartConstant(int level, int hundredths) {
   return value;
 }
 namespace {
-std::vector<Path> dirs(const Path& path) {
+void checkScan(const std::stop_token& stop) {
+  if (stop.stop_requested()) fail(L"已取消读取曲库。");
+}
+std::vector<Path> dirs(const Path& path, const std::stop_token& stop) {
   std::vector<Path> result;
   std::error_code ec;
   for (auto& it : fs::directory_iterator(
            path, fs::directory_options::skip_permission_denied, ec)) {
+    checkScan(stop);
     if (it.is_directory(ec) && !link(it.path())) result.push_back(it.path());
   }
-  std::sort(result.begin(), result.end());
+  std::ranges::sort(result);
   return result;
 }
 Song parse(const Path& dir, const W& pack) {
@@ -113,18 +117,21 @@ Song parse(const Path& dir, const W& pack) {
   return song;
 }
 }  // namespace
-void Catalog::scan(const Game& g) {
+void Catalog::scan(const Game& g, std::stop_token stop) {
+  checkScan(stop);
   *this = Catalog{};
   std::vector<Path> folders = {g.base};
-  for (auto& path : dirs(g.options)) {
+  for (auto& path : dirs(g.options, stop)) {
     auto s = lower(path.filename());
     if (s.size() == 4 && s.front() == L'a') folders.push_back(path);
   }
   std::map<int, Song> music;
   for (auto& path : folders) {
+    checkScan(stop);
     if (!fs::is_directory(path)) continue;
-    Pack pack{path.filename(), path, 0, int(dirs(path).size())};
-    for (auto& folder : dirs(path / L"music")) {
+    Pack pack{path.filename(), path, 0, int(dirs(path, stop).size())};
+    for (auto& folder : dirs(path / L"music", stop)) {
+      checkScan(stop);
       if (!fs::exists(folder / L"Music.xml")) continue;
       try {
         Song song = parse(folder, pack.name);
@@ -151,12 +158,13 @@ void Catalog::scan(const Game& g) {
     packs.push_back(std::move(pack));
   }
   std::set<W> kinds;
+  songs.reserve(music.size());
   for (auto& item : music) {
     kinds.insert(item.second.genre);
     songs.push_back(std::move(item.second));
   }
   genres.assign(kinds.begin(), kinds.end());
-  scanPhotos(g);
+  scanPhotos(g, stop);
 }
 
 bool isScreenshot(const Path& directory, const Path& file) {
@@ -167,12 +175,15 @@ bool isScreenshot(const Path& directory, const Path& file) {
          fs::is_regular_file(file, ec) && !link(file);
 }
 
-void Catalog::scanPhotos(const Game& g) {
+void Catalog::scanPhotos(const Game& g, std::stop_token stop) {
+  checkScan(stop);
   photos.clear();
   std::error_code ec;
   for (fs::directory_iterator it(g.screens, ec), end; !ec && it != end;
-       it.increment(ec))
+       it.increment(ec)) {
+    checkScan(stop);
     if (isScreenshot(g.screens, it->path())) photos.push_back(it->path());
-  std::sort(photos.rbegin(), photos.rend());
+  }
+  std::ranges::sort(photos, std::ranges::greater{});
 }
 }  // namespace chu

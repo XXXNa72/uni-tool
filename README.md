@@ -1,6 +1,6 @@
 # uni-tool
 
-面向某触摸板抬手音游的 Windows 桌面工具，用于管理本地曲库、预览谱面和调整机台配置。使用 C++17 和 Qt 6 Widgets 开发。
+面向某触摸板抬手音游的 Windows 桌面工具，用于管理本地曲库、预览谱面和调整机台配置。使用 C++20 和 Qt 6 Widgets 开发。
 
 ## 功能
 
@@ -20,7 +20,7 @@
 
 ## 开发
 
-需要 Windows x64、Windows SDK、MSVC（x64 和 x86 工具集）及 Qt 6.5 或更高版本的 MSVC x64 开发包。
+需要 Windows x64、Windows SDK、支持 C++20 的 MSVC（x64 和 x86 工具集）及 Qt 6.5 或更高版本的 MSVC x64 开发包。
 
 在 Visual Studio 的 x64 开发者 PowerShell 中进入仓库根目录，将 Qt 路径替换为本机安装路径。
 
@@ -28,7 +28,7 @@
 .\build.ps1 -Test -QtDir 'D:\Qt\6.5.3\msvc2019_64'
 ```
 
-测试通过后，脚本会将 `uni-tool.exe` 和运行依赖放到仓库根目录。只编译和测试时可加上 `-SkipDeploy`。使用 CMake 和 Ninja 的步骤见[构建与测试](docs/build.md)。
+测试通过后，脚本会将 `uni-tool.exe` 和运行依赖放到仓库根目录。只编译和测试时可加上 `-SkipDeploy`。项目也提供 CMake 和 Ninja 的 `windows-release` 预设，详见[构建与测试](docs/build.md)。
 
 ## 项目结构
 

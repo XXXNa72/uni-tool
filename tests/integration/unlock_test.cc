@@ -93,6 +93,23 @@ void testResources(const Path& work) {
     requireResource(!unlock::isKey(key), "unsafe resource key");
     mustReject([&] { unlock::path(game, key); }, "unsafe resource path");
   }
+  std::stop_source cancelled;
+  cancelled.request_stop();
+  bool started = false;
+  const auto skippedScan = unlock::scan(
+      game, {}, [&](size_t, size_t) { started = true; }, cancelled.get_token());
+  requireResource(!started && skippedScan.entries.empty(),
+                  "pre-cancelled resource scan should not start");
+  std::stop_source during;
+  size_t lastProgress = 0;
+  auto stopPartway = [&](size_t done, size_t total) {
+    lastProgress = done;
+    if (done && done < total) during.request_stop();
+  };
+  const auto partial = unlock::scan(game, {}, stopPartway, during.get_token());
+  requireResource(lastProgress == 64 && partial.entries.empty() &&
+                      partial.skippedByPack.empty(),
+                  "cancelled resource scan discards partial results");
   auto inv = unlock::scan(game);
   requireResource(inv.entries.size() == 66 && inv.skipped[8] == invalid.size(),
                   "resource inventory");

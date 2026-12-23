@@ -20,6 +20,22 @@ void audioTests(const Data& live, const Game& copy, const Path& work) {
   if (it == live.catalog.songs.end()) return;
   const auto cue = findMusicCue(live.game, live.catalog, *it);
   if (cue.key != L"A000_music0003.acb") return;
+  // Corrupt only in-memory copies of a valid @UTF bank. Offsets in the
+  // header are big-endian and relative to byte 8.
+  auto malformed = cue.source;
+  std::fill_n(malformed.begin() + 16, 4, 0xff);
+  rejects([&] { MusicCue(cue.key, malformed); }, "ACB string pool beyond file");
+  malformed = cue.source;
+  std::fill_n(malformed.begin() + 33, 4, 0xff);
+  rejects([&] { MusicCue(cue.key, malformed); }, "ACB column outside pool");
+  malformed = cue.source;
+  auto offset = [&](size_t pos) {
+    size_t n = 0;
+    for (size_t i = 0; i < 4; ++i) n = (n << 8) | malformed.at(pos + i);
+    return 8 + n;
+  };
+  std::fill(malformed.begin() + offset(12), malformed.begin() + offset(16), 'x');
+  rejects([&] { MusicCue(cue.key, malformed); }, "unterminated ACB names");
   const auto src = musicPath(live.game, cue.key),
              dst = musicPath(copy, cue.key);
   fs::create_directories(dst.parent_path());

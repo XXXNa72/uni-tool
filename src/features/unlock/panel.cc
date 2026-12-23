@@ -83,7 +83,7 @@ class ResourcePanel final : public QFrame {
     QLabel *opened, *locked, *skipped, *pending;
   };
   struct Scan {
-    std::atomic<bool> canceled{false};
+    std::stop_source stop;
     std::atomic<size_t> done{0}, total{0};
   };
   const Game game;
@@ -175,11 +175,11 @@ class ResourcePanel final : public QFrame {
     // widget.
     auto task = std::make_shared<std::packaged_task<unlock::Inventory()>>(
         [g = game, state = scan] {
-          return unlock::scan(g, {}, [state](size_t done, size_t total) {
-            if (state->canceled) fail(L"已离开资源页");
+          auto progress = [state](size_t done, size_t total) {
             state->total = total;
             state->done = done;
-          });
+          };
+          return unlock::scan(g, {}, progress, state->stop.get_token());
         });
     result = task->get_future();
     QThreadPool::globalInstance()->start([task] { (*task)(); });
@@ -339,7 +339,7 @@ class ResourcePanel final : public QFrame {
     connect(&timer, &QTimer::timeout, this, [this] { poll(); });
     startScan();
   }
-  ~ResourcePanel() override { scan->canceled = true; }
+  ~ResourcePanel() override { scan->stop.request_stop(); }
 };
 }  // namespace
 

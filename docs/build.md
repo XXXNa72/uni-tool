@@ -2,7 +2,7 @@
 
 在 Windows x64 上准备以下开发工具。
 
-- Visual Studio 的 MSVC 工具集，支持 C++17，包含 x64 和 x86 两种目标架构
+- 支持 C++20 的 MSVC 工具集，包含 x64 和 x86 两种目标架构。本地验证使用 Visual Studio 2022 的 MSVC 14.33
 - Windows SDK
 - Qt 6.5 或更高版本的 MSVC x64 开发包，包含 Qt Widgets
 
@@ -18,17 +18,23 @@
 
 ## 使用 CMake 和 Ninja
 
-安装 CMake 3.20 或更高版本及 Ninja 后，执行以下命令。
+安装 CMake 3.20 或更高版本及 Ninja 后，在 x64 开发者 PowerShell 中使用 `windows-release` 预设。若 Qt 已放在项目下的 `Qt/6.5.3/msvc2019_64`，可以省略 `-DCMAKE_PREFIX_PATH`。
 
 ```powershell
-cmake -S . -B build/rel -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=D:/Qt/6.5.3/msvc2019_64
-cmake --build build/rel
-ctest --test-dir build/rel --output-on-failure
+cmake --preset windows-release -DCMAKE_PREFIX_PATH=D:/Qt/6.5.3/msvc2019_64
+cmake --build --preset windows-release
+ctest --preset windows-release
 ```
 
-程序输出到 `build/rel/uni-tool.exe`。只构建应用时，在第一条命令中加上 `-DBUILD_TESTING=OFF`，并跳过最后一条命令。
+程序输出到 `build/windows-release/uni-tool.exe`。同目录的 `compile_commands.json` 可供 clangd 读取。只构建应用时，在第一条命令中加上 `-DBUILD_TESTING=OFF`，并跳过最后一条命令。
 
 若未找到本地游戏目录，测试会跳过依赖该目录的集成检查。游戏运行时会跳过写入测试。
+
+## C++20 的使用
+
+- 曲库和定数索引用 `std::jthread` 管理后台读取，通过 `std::future` 将结果和异常传回界面。退出工具或卸载索引时，工作线程收到停止请求。收进托盘会保留正在运行的任务。
+- 资源扫描运行在 Qt 线程池中。离开页面后，任务通过 `std::stop_token` 在目录枚举和文件读取之间响应取消，丢弃未完成的结果。备份、写入和回滚仍按原流程执行。
+- 音频表解析用 `std::span` 和 `std::string_view` 引用原始缓冲区，先校验区间再取子视图。谱面预览用 `std::ranges` 查询变速点并稳定排序同一时刻的音符。
 
 ## 首次运行
 

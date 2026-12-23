@@ -107,10 +107,10 @@ void Index::add(const QImage& cover, const Song& song) {
   if (cover.width() < 16 || cover.height() < 16) return;
   entries.push_back({fingerprint(cover, 247), song.id, song.constants});
 }
-Index::Index(const Catalog& catalog, const std::atomic_bool& cancelled) {
-  entries.reserve(catalog.songs.size());
-  for (const auto& song : catalog.songs) {
-    if (cancelled.load()) return;
+Index::Index(std::span<const Song> songs, std::stop_token stop) {
+  entries.reserve(songs.size());
+  for (const auto& song : songs) {
+    if (stop.stop_requested()) return;
     if (song.jacket.empty()) continue;
     try {
       add(readJacket(song.jacket), song);

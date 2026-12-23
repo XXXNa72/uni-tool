@@ -132,6 +132,12 @@ void chartTests() {
       "AIR 2 96 2 4 TAP DEF\nAHD 2 192 8 8 TAP 288 DEF\nADW 3 192 8 8 TAP "
       "DEF\n";
   auto score = chu::Chart::parse(content);
+  check(score.bpmAt(999.) == 120 && score.bpmAt(1000.) == 240 &&
+            score.tickAt(1000.) == 192 && score.timeAt(192) == 1000.,
+        "the new BPM applies exactly at the tempo change");
+  check(score.notes[2].kind == Kind::Tap && score.notes[3].kind == Kind::Air &&
+            score.notes[2].start == score.notes[3].start,
+        "simultaneous notes retain their order in the chart");
   if (score.notes.size() != 69 || std::abs(score.timeAt(96) - 500.) > .01 ||
       std::abs(score.timeAt(384) - 1500.) > .01 ||
       std::abs(score.tickAt(1500.) - 384.) > .01)

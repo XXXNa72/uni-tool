@@ -27,7 +27,8 @@ struct Inventory {
   std::map<W, std::array<size_t, 9>> skippedByPack;
 };
 Inventory scan(const Game& game, const W& pack = {},
-               std::function<void(size_t, size_t)> progress = {});
+               std::function<void(size_t, size_t)> progress = {},
+               std::stop_token stop = {});
 std::vector<Change> plan(const Game& game, const std::vector<Entry>& selected,
                          bool open);
 }  // namespace chu::unlock

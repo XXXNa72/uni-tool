@@ -166,7 +166,9 @@ void verify(const W& key, const Bytes& before, const Bytes& after) {
 }
 
 Inventory scan(const Game& game, const W& pack,
-               std::function<void(size_t, size_t)> progress) {
+               std::function<void(size_t, size_t)> progress,
+               std::stop_token stop) {
+  if (stop.stop_requested()) return {};
   Inventory result;
   auto dirs = [](const Path& p) {
     std::error_code ec;
@@ -176,6 +178,7 @@ Inventory scan(const Game& game, const W& pack,
   };
   std::map<W, Path> packs{{L"A000", game.base}};
   for (const auto& dir : dirs(game.options)) {
+    if (stop.stop_requested()) return {};
     auto name = dir.path().filename().wstring();
     for (auto& c : name)
       if (c >= 'a' && c <= 'z') c = wchar_t(c - 'a' + 'A');
@@ -187,8 +190,10 @@ Inventory scan(const Game& game, const W& pack,
   for (const auto& [name, folder] : packs) {
     if (!pack.empty() && pack != name) continue;
     for (size_t i = 0; i < rules().size(); ++i) {
+      if (stop.stop_requested()) return {};
       const auto prefix = group(i);
       for (const auto& sub : dirs(folder / prefix)) {
+        if (stop.stop_requested()) return {};
         const auto stem = sub.path().filename().wstring();
         if (stem.size() <= prefix.size() ||
             lower(stem.substr(0, prefix.size())) != lower(prefix) ||
@@ -201,6 +206,7 @@ Inventory scan(const Game& game, const W& pack,
   if (progress) progress(0, files.size());
   size_t done = 0;
   for (const auto& a : files) {
+    if (stop.stop_requested()) return {};
     const auto& rule = rules()[a.kind];
     auto skip = [&] {
       ++result.skipped[a.kind];
@@ -223,6 +229,7 @@ Inventory scan(const Game& game, const W& pack,
     if (progress && (done == files.size() || done % 64 == 0))
       progress(done, files.size());
   }
+  if (stop.stop_requested()) return {};
   return result;
 }
 

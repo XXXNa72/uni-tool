@@ -2,7 +2,9 @@
 #include "features/capture/game_window.h"
 #include "features/constants/constants.h"
 #include "features/mods/mod_host.h"
+#include <QDir>
 #include <QPainter>
+#include <QTemporaryDir>
 #include <cmath>
 
 namespace chu::tests {
@@ -36,8 +38,33 @@ static void checkDigitSize() {
           "decimal bottom alignment");
   }
 }
+static void indexCancellationTests() {
+  QTemporaryDir scratch(QDir::currentPath() + "/build/index-XXXXXX");
+  check(scratch.isValid(), "isolated cover index");
+  // A minimal 16 x 16 RGB565 DDS, independent of the installed game.
+  Song song;
+  song.jacket = Path(scratch.path().toStdWString()) / L"cover.dds";
+  Bytes dds(128 + 16 * 16 * 2);
+  std::copy_n("DDS ", 4, dds.begin());
+  dds[12] = dds[16] = dds[88] = 16;
+  dds[20] = 32;
+  dds[80] = 0x40;
+  dds[93] = 0xf8;
+  dds[96] = 0xe0;
+  dds[97] = 0x07;
+  dds[100] = 0x1f;
+  write(song.jacket, dds);
+  const std::array songs{song};
+  std::stop_source cancelled;
+  cancelled.request_stop();
+  check(constants::Index(songs, cancelled.get_token()).size() == 0 &&
+            constants::Index(songs, {}).size() == 1,
+        "stopped cover index does not affect a new build");
+}
+
 void constantTests() {
   using namespace chu::constants;
+  indexCancellationTests();
   checkDigitSize();
   Song song;
   song.id = 2071;

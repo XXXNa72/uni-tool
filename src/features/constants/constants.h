@@ -6,7 +6,8 @@
 #include <QObject>
 #include <QString>
 #include <QRect>
-#include <atomic>
+#include <span>
+#include <stop_token>
 
 class QPainter;
 namespace chu::constants {
@@ -32,7 +33,7 @@ class Index {
     bool visible() const { return difficulty >= 0; }
   };
   Index() = default;
-  explicit Index(const Catalog& catalog, const std::atomic_bool& cancelled);
+  explicit Index(std::span<const Song> songs, std::stop_token stop);
   void add(const QImage& jacket, const Song& song);
   // Input is just the indicated crop, at the reference resolution.
   Labels detect(const QImage& crop, const QRect& area,

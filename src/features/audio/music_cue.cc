@@ -2,6 +2,8 @@
 #include <QXmlStreamReader>
 #include <QString>
 #include <cmath>
+#include <span>
+#include <string_view>
 
 namespace chu {
 namespace {
@@ -18,8 +20,7 @@ bool packName(const W& s) {
 W stem(int id) { return L"music" + digits(id, 4); }
 int keyId(const W& key) {
   if (key.size() < 18 || key.size() > 20 || !packName(key.substr(0, 4)) ||
-      key.compare(4, 6, L"_music") != 0 ||
-      key.substr(key.size() - 4) != L".acb")
+      key.compare(4, 6, L"_music") != 0 || !key.ends_with(L".acb"))
     return -1;
   auto number = key.substr(10, key.size() - 14);
   if (number.find_first_not_of(L"0123456789") != W::npos) return -1;
@@ -29,10 +30,11 @@ int keyId(const W& key) {
 void require(bool ok) {
   if (!ok) fail(L"音频包结构或播放指令不受支持，未写入任何文件。");
 }
-uint32_t get(const Bytes& b, size_t pos, size_t n) {
+using BankView = std::span<const uint8_t>;
+uint32_t get(BankView b, size_t pos, size_t n) {
   require(pos <= b.size() && n <= b.size() - pos && n <= 4);
   uint32_t v = 0;
-  for (size_t i = 0; i < n; i++) v = (v << 8) | b[pos + i];
+  for (auto byte : b.subspan(pos, n)) v = (v << 8) | byte;
   return v;
 }
 void put(Bytes& b, size_t pos, uint32_t value) {
@@ -52,33 +54,37 @@ class Table {
     int type;
     bool perRow;
   };
-  const Bytes& b;
-  size_t stride = 0, strings = 0, payload = 0, end = 0;
-  std::map<S, Col> columns;
-  S text(size_t off) const {
-    size_t p = strings + off;
-    require(p < payload);
-    auto last = std::find(b.begin() + p, b.begin() + payload, 0);
-    require(last != b.begin() + payload);
-    return S(b.begin() + p, last);
+  // Tables live only while Layout parses the bank. Column names borrow the
+  // table's bounded string pool; Layout keeps only offsets into the file.
+  BankView b;
+  size_t stride = 0, payload = 0, end = 0;
+  std::string_view strings;
+  std::map<std::string_view, Col> columns;
+  std::string_view text(size_t off) const {
+    require(off < strings.size());
+    const auto last = strings.find('\0', off);
+    require(last != std::string_view::npos);
+    return strings.substr(off, last - off);
   }
 
  public:
   size_t rows = 0;
-  Table(const Bytes& file, Range region) : b(file) {
+  Table(BankView file, Range region) : b(file) {
     const auto p = region.start;
     require(region.size >= 32 && p <= b.size() && region.size <= b.size() - p &&
             get(b, p, 4) == 0x40555446 && get(b, p + 4, 4) == region.size - 8);
     end = p + region.size;
     auto row = p + 8 + get(b, p + 10, 2);
-    strings = p + 8 + get(b, p + 12, 4);
+    const auto stringStart = p + 8 + get(b, p + 12, 4);
     payload = p + 8 + get(b, p + 16, 4);
     stride = get(b, p + 26, 2);
     rows = get(b, p + 28, 4);
     auto count = get(b, p + 24, 2);
     require(row >= p + 32 && rows > 0 && rows <= 128 && count <= 128 &&
-            row + rows * stride <= strings && strings <= payload &&
+            row + rows * stride <= stringStart && stringStart <= payload &&
             payload <= end);
+    const auto pool = b.subspan(stringStart, payload - stringStart);
+    strings = {reinterpret_cast<const char*>(pool.data()), pool.size()};
     size_t schema = p + 32, offset = 0;
     constexpr size_t widths[] = {1, 1, 2, 2, 4, 4, 8, 8, 4, 8, 4, 8, 16};
     for (uint32_t i = 0; i < count; i++) {
@@ -102,26 +108,26 @@ class Table {
     }
     require(schema <= row && offset == stride);
   }
-  size_t pos(const S& name, size_t row, int type) const {
+  size_t pos(std::string_view name, size_t row, int type) const {
     auto c = columns.find(name);
     require(row < rows && c != columns.end() && c->second.type == type);
     return c->second.pos + (c->second.perRow ? row * stride : 0);
   }
-  uint32_t number(const S& name, size_t row = 0) const {
+  uint32_t number(std::string_view name, size_t row = 0) const {
     auto c = columns.find(name);
     require(c != columns.end() && c->second.type <= 5);
     return get(b, pos(name, row, c->second.type), c->second.width);
   }
-  S str(const S& name, size_t row = 0) const {
+  std::string_view str(std::string_view name, size_t row = 0) const {
     return text(get(b, pos(name, row, 10), 4));
   }
-  Range blob(const S& name, size_t row = 0) const {
+  Range blob(std::string_view name, size_t row = 0) const {
     size_t p = pos(name, row, 11), start = payload + get(b, p, 4),
            len = get(b, p + 4, 4);
     require(start <= end && len <= end - start);
     return {start, len};
   }
-  void exclusive(const S& name, Range r) const {
+  void exclusive(std::string_view name, Range r) const {
     require(rows == 1 && r.start <= end && r.size <= end - r.start);
     for (auto& [n, c] : columns)
       if (c.type == 11 && n != name) {
@@ -137,7 +143,7 @@ class Table {
 struct Layout {
   size_t tablePos, tableSizePos, msPos, cmdPos, secondPos, body;
   int ms = 0, original = 0;
-  Layout(const W& key, const Bytes& b) {
+  Layout(const W& key, BankView b) {
     require(isMusicKey(key) && b.size() <= 1024 * 1024);
     Table root(b, {0, b.size()});
     require(root.rows == 1 && root.number("Version") == 0x01290000 &&
@@ -168,11 +174,13 @@ struct Layout {
             get(b, p.start, 3) == 0x03e704 &&
             get(b, p.start + 7, 3) == 0x07d004 &&
             get(b, p.start + 14, 3) == 0x07d104);
-    require(std::all_of(b.begin() + p.start + p.size, b.begin() + r.start + 120,
-                        [](uint8_t v) { return v == 0; }));
-    const Bytes note{7, 0xd0, 4, 0, 2, 0, 0, 0, 0, 0};
-    require(std::equal(note.begin(), note.end(),
-                       b.begin() + p.start - note.size()));
+    const auto padding = p.start + p.size;
+    require(padding <= r.start + 120 &&
+            std::ranges::all_of(b.subspan(padding, r.start + 120 - padding),
+                                [](uint8_t v) { return v == 0; }));
+    constexpr uint8_t note[] = {7, 0xd0, 4, 0, 2, 0, 0, 0, 0, 0};
+    const auto music = b.subspan(a.start, a.size);
+    require(std::ranges::equal(music.last(std::size(note)), note));
     if (a.size == 17) {
       const auto op = get(b, a.start, 3), v = get(b, a.start + 3, 4);
       require((op == 0x07d104 || op == 0x03e704) && v > 0 && v <= 60000);

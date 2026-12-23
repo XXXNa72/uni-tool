@@ -21,7 +21,7 @@ $env:QT_PLUGIN_PATH="$QtDir\plugins"
 & "$PSScriptRoot\tools\build\build_runtime.ps1" -Test:$Test
 rc.exe /nologo /fo build\app.res resources\windows\app.rc
 if ($LASTEXITCODE) {throw 'Resource build failed'}
-$flags=@('/nologo','/TP','/std:c++17','/permissive-','/Zc:__cplusplus','/utf-8','/EHsc','/O2','/W4','/MP','/MD','/DUNICODE','/D_UNICODE','/DNOMINMAX','/D_WIN32_WINNT=0x0A00','/DQT_NO_KEYWORDS','/DQT_NO_DEBUG','/DQT_CORE_LIB','/DQT_GUI_LIB','/DQT_WIDGETS_LIB','/Isrc','/Fo:build\')
+$flags=@('/nologo','/TP','/std:c++20','/permissive-','/Zc:__cplusplus','/utf-8','/EHsc','/O2','/W4','/MP','/MD','/DUNICODE','/D_UNICODE','/DNOMINMAX','/D_WIN32_WINNT=0x0A00','/DQT_NO_KEYWORDS','/DQT_NO_DEBUG','/DQT_CORE_LIB','/DQT_GUI_LIB','/DQT_WIDGETS_LIB','/Isrc','/Fo:build\')
 # Keep both build paths on the same explicit source lists.
 function Get-ProjectSources([string] $ListName) {
     $definition = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CMakeLists.txt') -Raw

@@ -1,4 +1,5 @@
 #include "features/constants/constants.h"
+#include "core/read_task.h"
 #include "features/capture/game_window.h"
 #include "ui/ui.h"
 #include <QPainter>
@@ -88,9 +89,10 @@ class NumberWindow final : public QWidget {
 };
 class Monitor final : public Overlay {
   Path expected;
-  const Catalog& catalog;
-  std::atomic_bool cancelled{false};
+  // The host unloads this monitor before replacing the catalog.
+  std::span<const Song> songs;
   std::future<Index> indexing;
+  std::jthread indexWorker;
   std::optional<Index> index;
   Index::TrackState track;
   QTimer timer;
@@ -109,8 +111,9 @@ class Monitor final : public Overlay {
     }
     if (!index) {
       if (!indexing.valid()) {
-        indexing = std::async(std::launch::async,
-                              [this] { return Index(catalog, cancelled); });
+        indexing = startRead(indexWorker, [source = songs](std::stop_token stop) {
+          return Index(source, stop);
+        });
         return;
       }
       if (indexing.wait_for(std::chrono::milliseconds(0)) !=
@@ -148,7 +151,7 @@ class Monitor final : public Overlay {
 
  public:
   Monitor(const Game& game, const Catalog& source)
-      : expected(game.bin / appName), catalog(source) {
+      : expected(game.bin / appName), songs(source.songs) {
     connect(&timer, &QTimer::timeout, this, [this] {
       try {
         tick();
@@ -165,8 +168,6 @@ class Monitor final : public Overlay {
   ~Monitor() override {
     timer.stop();
     hideFrom();
-    cancelled = true;
-    if (indexing.valid()) indexing.wait();
   }
 };
 }  // namespace

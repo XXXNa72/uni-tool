@@ -1,4 +1,5 @@
 #include "ui/widgets.h"
+#include "core/read_task.h"
 #include "ui/theme.h"
 #include "ui/task_dialog.h"
 #include "features/constants/constants.h"
@@ -237,13 +238,13 @@ void Window::refresh() {
   filtered.clear();
   selectedPhotos.clear();
   songPage = photoPage = 0;
-  loading = std::async(std::launch::async, [path = root] {
+  loading = startRead(catalogWorker, [path = root](std::stop_token stop) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
       fail(L"无法初始化曲库读取组件");
     struct Com {
       ~Com() { CoUninitialize(); }
     } com;
-    return std::make_unique<Data>(path);
+    return std::make_unique<Data>(path, stop);
   });
   navigate(page);
   poll.start();

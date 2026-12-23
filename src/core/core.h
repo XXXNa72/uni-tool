@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <optional>
 #include <functional>
+#include <stop_token>
 
 namespace chu {
 namespace fs = std::filesystem;
@@ -158,8 +159,8 @@ struct Catalog {
   std::vector<Path> photos;
   std::vector<W> genres;
   int skipped = 0, merged = 0;
-  void scan(const Game& g);
-  void scanPhotos(const Game& g);
+  void scan(const Game& g, std::stop_token stop = {});
+  void scanPhotos(const Game& g, std::stop_token stop = {});
 };
 bool isScreenshot(const Path& directory, const Path& file);
 Path executableDir();

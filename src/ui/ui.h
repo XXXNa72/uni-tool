@@ -13,6 +13,7 @@
 #include <QComboBox>
 #include <QTableWidget>
 #include <future>
+#include <thread>
 #include "core/core.h"
 #include "features/audio/music_cue.h"
 #include "features/capture/results.h"
@@ -35,9 +36,9 @@ struct Data {
     return pending;
   }
 
-  explicit Data(const Path& root)
+  explicit Data(const Path& root, std::stop_token stop = {})
       : game(root), app(game, true), daemon(game, false) {
-    catalog.scan(game);
+    catalog.scan(game, stop);
   }
 };
 enum Page {
@@ -114,6 +115,7 @@ class Window : public QWidget {
   HWND handle() { return reinterpret_cast<HWND>(winId()); }
   Page page = Home;
   bool gameNotFound = false;
+  std::jthread catalogWorker;
   QTimer poll;
   QComboBox* themeMode{};
   mods::Host runtimeHost;

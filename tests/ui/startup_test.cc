@@ -1,5 +1,6 @@
 #include "support.h"
 #include "app/startup/startup.h"
+#include "core/read_task.h"
 #include "ui/widgets.h"
 #include <QDir>
 #include <QEventLoop>
@@ -10,6 +11,20 @@
 #include <iostream>
 
 namespace chu::tests {
+static void readTaskTests() {
+  std::future<bool> stopped;
+  {
+    std::jthread worker;
+    stopped = startRead(worker, [](std::stop_token token) {
+      std::promise<void> signal;
+      const auto ready = signal.get_future();
+      std::stop_callback notify(token, [&] { signal.set_value(); });
+      return ready.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
+    });
+  }
+  check(stopped.get(), "destroying the reader requests cancellation and joins");
+}
+
 static void gameFolderTests() {
   QTemporaryDir scratch(QDir::currentPath() + "/build/game-folder-XXXXXX");
   check(scratch.isValid(), "isolated game folder settings");
@@ -60,6 +75,14 @@ static void gameFolderTests() {
             !invalid.contains("没找到游戏文件夹") &&
             buttonCount("查看详情") == 1,
         "unreadable settings keep diagnostics separate from the guidance");
+
+  saveText(bin / iniName, "[packinfo]\nversion=2.50.00\n");
+  std::stop_source cancelled;
+  cancelled.request_stop();
+  rejects([&] { Data attempt(w.root, cancelled.get_token()); },
+          "cancelled startup cannot publish a partial catalog");
+  scan();
+  check(w.data != nullptr, "a new scan uses its own cancellation state");
 }
 
 static void greetingMotionTests() {
@@ -106,6 +129,7 @@ static void greetingMotionTests() {
 }
 
 void startupTests() {
+  readTaskTests();
   greetingMotionTests();
   QDir().mkpath("build/views");
   gameFolderTests();
