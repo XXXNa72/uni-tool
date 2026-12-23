@@ -156,14 +156,23 @@ void Catalog::scan(const Game& g) {
     songs.push_back(std::move(item.second));
   }
   genres.assign(kinds.begin(), kinds.end());
+  scanPhotos(g);
+}
+
+bool isScreenshot(const Path& directory, const Path& file) {
+  if (file.parent_path() != directory) return false;
+  const auto ext = lower(file.extension());
   std::error_code ec;
-  for (auto& it : fs::directory_iterator(
-           g.screens, fs::directory_options::skip_permission_denied, ec)) {
-    auto ext = lower(it.path().extension());
-    if ((ext == L".png" || ext == L".jpg" || ext == L".jpeg") &&
-        it.is_regular_file(ec) && !link(it.path()))
-      photos.push_back(it.path());
-  }
+  return (ext == L".png" || ext == L".jpg" || ext == L".jpeg") &&
+         fs::is_regular_file(file, ec) && !link(file);
+}
+
+void Catalog::scanPhotos(const Game& g) {
+  photos.clear();
+  std::error_code ec;
+  for (fs::directory_iterator it(g.screens, ec), end; !ec && it != end;
+       it.increment(ec))
+    if (isScreenshot(g.screens, it->path())) photos.push_back(it->path());
   std::sort(photos.rbegin(), photos.rend());
 }
 }  // namespace chu

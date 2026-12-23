@@ -21,6 +21,7 @@ set(chu_sources
     src/features/capture/game_window.cc
     src/features/capture/results.cc
     src/features/catalog/catalog.cc
+    src/features/catalog/gallery.cc
     src/features/catalog/library.cc
     src/features/charts/chart.cc
     src/features/charts/preview.cc
@@ -47,6 +48,7 @@ set(chu_tests_sources
     tests/ui/backup_cleanup_test.cc
     tests/ui/pages_test.cc
     tests/ui/preview_test.cc
+    tests/ui/screenshot_delete_test.cc
     tests/ui/settings_test.cc
     tests/ui/startup_test.cc
     tests/ui/tray_test.cc

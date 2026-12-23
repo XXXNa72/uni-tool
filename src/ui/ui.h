@@ -52,11 +52,12 @@ enum Page {
   PageCount
 };
 QImage readJacket(const Path& path);
-QPixmap image(const Path& path, bool dds);
+QPixmap image(const Path& path, bool dds, QString cacheKey = {});
 QString configDiff(const Game& g, const Ini& pending);
 class Window : public QWidget {
  public:
-  explicit Window(Path base);
+  using MoveToTrash = std::function<bool(const Path&)>;
+  explicit Window(Path base, MoveToTrash trash = {});
   void enableTray();
   void refresh();
   void finish();
@@ -86,6 +87,9 @@ class Window : public QWidget {
   void saveAll();
   void discard();
   void restore(Backup backup);
+  MoveToTrash moveToTrash;
+  void recycle(QString title, QString message, size_t count,
+               const std::function<void(const MoveToTrash&)>& work);
   void updateStatus(QString text = {});
   void home();
   void mods();
@@ -95,6 +99,10 @@ class Window : public QWidget {
   void packages();
   void resources();
   void gallery();
+  using PhotoSelection = std::map<Path, QString>;
+  PhotoSelection selectedPhotos;
+  bool deletingPhotos = false;
+  void deletePhotos(PhotoSelection selected);
   void openScreenshots();
   void setResultCapture(bool enabled);
   void resultSaved(Path path);

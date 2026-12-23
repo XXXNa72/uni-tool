@@ -35,6 +35,7 @@ void musicKeyTests();
 void constantTests();
 void resultTests();
 void galleryTests();
+void screenshotDeleteTests();
 void backupCleanupTests();
 void startupTests();
 void trayTests();

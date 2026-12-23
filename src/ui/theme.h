@@ -54,6 +54,7 @@ QFrame#sidebar {background:@sidebar;border-right:1px solid @line;}
 QFrame#header {background:palette(base);border-bottom:1px solid @line;}
 QFrame#footer {background:palette(base);border-top:1px solid @line;}
 QFrame#card {background:palette(base);border:1px solid palette(mid);border-radius:10px;}
+QFrame#card[photoSelected="true"] {background:@selected;border-color:palette(highlight);}
 QFrame#launchPane {background:@pane;border-left:1px solid @line;border-bottom-right-radius:10px;}
 QFrame#line {background:@line;border:0;}
 QLabel {background:transparent;border:0;}

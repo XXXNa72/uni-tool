@@ -2,8 +2,6 @@
 #include "features/unlock/unlock.h"
 #include "ui/task_dialog.h"
 #include <QCheckBox>
-#include <QFile>
-#include <QScopeGuard>
 
 namespace chu {
 using namespace ui;
@@ -81,16 +79,10 @@ void Window::history() {
     const Store current(local, data->game);
     size_t moved = 0;
     try {
-      runBatch(this, "清理备份", [&](Store::Progress progress) {
-        if (FAILED(OleInitialize(nullptr))) fail(L"暂时无法打开回收站。");
-        const auto uninitialize = qScopeGuard([] { OleUninitialize(); });
-        size_t done = 0;
-        moved = current.recycle(selected, [&](const Path& path) {
-          if (!QFile::moveToTrash(q(path.wstring()))) return false;
-          progress(++done, selected.size());
-          return true;
-        });
-      }, "正在检查所选备份并移到回收站。", "只处理已勾选的备份文件夹。");
+      recycle("清理备份", "正在检查所选备份并移到回收站。", selected.size(),
+              [&](const MoveToTrash& move) {
+                moved = current.recycle(selected, move);
+              });
     } catch (...) {
       navigate(History);
       throw;

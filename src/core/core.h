@@ -159,7 +159,9 @@ struct Catalog {
   std::vector<W> genres;
   int skipped = 0, merged = 0;
   void scan(const Game& g);
+  void scanPhotos(const Game& g);
 };
+bool isScreenshot(const Path& directory, const Path& file);
 Path executableDir();
 Path pickFolder(HWND window, const Path& current);
 Path pickLauncher(HWND window);

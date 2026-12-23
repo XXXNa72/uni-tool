@@ -83,7 +83,7 @@ QImage readJacket(const Path& p) {
 }
 
 namespace {
-constexpr int songLimit = 40, photoLimit = 9;
+constexpr int songLimit = 40;
 constexpr int levelMatchRole = Qt::UserRole;
 
 QStringList availableLevels(const Catalog& catalog) {
@@ -160,16 +160,16 @@ QTableWidgetItem* cell(QString text, bool center = true) {
   return item;
 }
 }  // namespace
-QPixmap image(const Path& path, bool dds) {
+QPixmap image(const Path& path, bool dds, QString cacheKey) {
   if (path.empty()) return {};
-  QString key = q(path.wstring());
+  if (cacheKey.isEmpty()) cacheKey = q(path.wstring());
   QPixmap result;
-  if (QPixmapCache::find(key, &result)) return result;
+  if (QPixmapCache::find(cacheKey, &result)) return result;
   try {
     if (dds)
       result = QPixmap::fromImage(readJacket(path));
     else {
-      QImageReader reader(key);
+      QImageReader reader(q(path.wstring()));
       auto size = reader.size();
       if (!size.isValid() || size.width() > 16384 || size.height() > 16384)
         return {};
@@ -177,7 +177,7 @@ QPixmap image(const Path& path, bool dds) {
       reader.setScaledSize(size.scaled(560, 290, Qt::KeepAspectRatio));
       result = QPixmap::fromImage(reader.read());
     }
-    if (!result.isNull()) QPixmapCache::insert(key, result);
+    if (!result.isNull()) QPixmapCache::insert(cacheKey, result);
   } catch (const std::exception&) {
     return {};
   }
@@ -460,106 +460,5 @@ void Window::packages() {
         button("打开目录", [this, path = p.folder] { open(path); }, 0xe8b7));
     list->setCellWidget(i, 4, actions);
   }
-}
-void Window::resultSaved(Path path) {
-  if (!data) return;
-  if (path.empty()) {
-    captureError = "未能保存本次截图。请检查截图目录是否可写、磁盘空间是否充足。";
-  } else {
-    if (path.parent_path() != data->game.screens) return;
-    auto& photos = data->catalog.photos;
-    auto pos = std::lower_bound(photos.begin(), photos.end(), path,
-                                std::greater<Path>());
-    if (pos == photos.end() || *pos != path) photos.insert(pos, path);
-    photoPage = 0;
-    captureError.clear();
-  }
-  // Keep pending edits on other pages intact. No game rescan or popup.
-  if (page == Gallery) navigate(Gallery);
-  updateStatus(path.empty() ? "结算截图保存失败" : "已保存结算截图");
-}
-
-void Window::openScreenshots() {
-  capture::ensureScreenshotDirectory(data->game.screens);
-  open(data->game.screens);
-}
-void Window::setResultCapture(bool enabled) {
-  try {
-    if (enabled) capture::ensureScreenshotDirectory(data->game.screens);
-    saveText(local / L"result-capture.txt",
-             enabled ? utf8(data->game.root.wstring()) : "");
-  } catch (const std::exception&) {
-    if (page == Gallery) navigate(Gallery);
-    fail(L"无法保存自动截图设置，请检查工具和截图目录是否可写。");
-  }
-  if (enabled)
-    resultCapture.start(data->game);
-  else
-    resultCapture.stop();
-  captureError.clear();
-  if (page == Gallery) navigate(Gallery);
-  updateStatus(enabled ? "已开启结算自动截图" : "已关闭结算自动截图");
-}
-void Window::gallery() {
-  const auto& all = data->catalog.photos;
-  section("游戏截图", "按文件名倒序显示。点击缩略图可查看原图。",
-          "打开截图目录", [this] { openScreenshots(); });
-  auto card = box();
-  auto options = column(card);
-  auto toggle = new Toggle("结算自动截图", resultCapture.enabled(),
-                           [this](bool on) { setResultCapture(on); });
-  toggle->setObjectName("autoResultCapture");
-  option(options, "结算自动截图",
-         "保持工具运行，游戏在前台时，每首乐曲结算后自动保存一张 PNG。",
-         toggle, true);
-  content->addWidget(card);
-  if (!captureError.isEmpty())
-    content->addWidget(label(captureError, "alert"));
-  if (all.empty()) {
-    content->addWidget(label("没有找到 PNG 或 JPG 截图。", "hint"));
-    return;
-  }
-  auto pages = row();
-  pages->addWidget(label(QString("共 %1 张").arg(number(all.size())), "hint"));
-  pages->addStretch();
-  int last = (int(all.size()) - 1) / photoLimit;
-  auto prev = button("上一页", [this] {
-    --photoPage;
-    navigate(Gallery);
-  });
-  prev->setEnabled(photoPage > 0);
-  pages->addWidget(prev);
-  pages->addWidget(
-      label(QString("%1 / %2").arg(photoPage + 1).arg(last + 1), "bold"));
-  auto after = button("下一页", [this] {
-    ++photoPage;
-    navigate(Gallery);
-  });
-  after->setEnabled(photoPage < last);
-  pages->addWidget(after);
-  content->addLayout(pages);
-  auto grid = new QGridLayout;
-  grid->setSpacing(12);
-  content->addLayout(grid);
-  for (int i = 0;
-       i < photoLimit && photoPage * photoLimit + i < int(all.size()); ++i) {
-    auto p = all[photoPage * photoLimit + i];
-    auto pic = image(p, false);
-    auto pane = box();
-    auto v = column(pane, 7, 5);
-    auto b = button(
-        pic.isNull() ? "预览不可用" : "", [this, p] { open(p); }, 0, "flat");
-    b->setFixedHeight(137);
-    b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    b->setIcon(QIcon(pic));
-    b->setIconSize({207, 132});
-    v->addWidget(b);
-    auto name = label(q(p.stem().wstring()), "muted");
-    name->setAlignment(Qt::AlignCenter);
-    name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    v->addWidget(name);
-    grid->addWidget(pane, i / 3, i % 3);
-  }
-  for (int i = 0; i < 3; ++i) grid->setColumnStretch(i, 1);
 }
 }  // namespace chu

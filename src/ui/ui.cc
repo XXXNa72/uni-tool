@@ -1,6 +1,9 @@
 #include "ui/widgets.h"
 #include "ui/theme.h"
+#include "ui/task_dialog.h"
 #include "features/constants/constants.h"
+#include <QFile>
+#include <QScopeGuard>
 #include <QScreen>
 #include <QStyleHints>
 #include <QSettings>
@@ -37,10 +40,13 @@ QIcon appIcon() {
   return result;
 }
 }  // namespace
-Window::Window(Path base)
+Window::Window(Path base, MoveToTrash trash)
     : local(std::move(base)),
+      moveToTrash(std::move(trash)),
       resultCapture([this](Path path) { resultSaved(std::move(path)); },
                     [this](QImage& frame) { runtimeHost.paintResult(frame); }) {
+  if (!moveToTrash)
+    moveToTrash = [](const Path& p) { return QFile::moveToTrash(q(p.wstring())); };
   root = wide(preference(local / L"root.txt"));
   if (root.empty()) root = defaultRoot;
   launcher = wide(preference(local / L"launcher.txt"));
@@ -229,6 +235,7 @@ void Window::refresh() {
   error.clear();
   gameNotFound = false;
   filtered.clear();
+  selectedPhotos.clear();
   songPage = photoPage = 0;
   loading = std::async(std::launch::async, [path = root] {
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
@@ -288,6 +295,7 @@ void Window::updateStatus(QString text) {
 }
 void Window::navigate(Page p) {
   if (p < Home || p >= PageCount) return;
+  if (p != Gallery) selectedPhotos.clear();
   page = p;
   sectionName->setText(pages[p]);
   for (int i = 0; i < PageCount; ++i) {
@@ -387,6 +395,19 @@ bool Window::confirm(QString title, QString message) {
   box.setDefaultButton(cancel);
   box.exec();
   return box.clickedButton() == ok;
+}
+void Window::recycle(QString title, QString message, size_t count,
+                     const std::function<void(const MoveToTrash&)>& work) {
+  runBatch(this, title, [&](Store::Progress progress) {
+    if (FAILED(OleInitialize(nullptr))) fail(L"暂时无法打开回收站。");
+    const auto uninitialize = qScopeGuard([] { OleUninitialize(); });
+    size_t done = 0;
+    work([&](const Path& path) {
+      if (!moveToTrash(path)) return false;
+      progress(++done, count);
+      return true;
+    });
+  }, message, "只处理本次确认的内容。");
 }
 void Window::chooseRoot() {
   Path p = pickFolder(handle(), root);
