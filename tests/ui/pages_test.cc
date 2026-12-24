@@ -1,13 +1,16 @@
 #include "support.h"
+#include "ui/task_dialog.h"
 #include "ui/widgets.h"
 #include <QDir>
-#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QScrollBar>
 #include <QDialog>
 #include <QListView>
+#include <QPointer>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <iostream>
+#include <thread>
 
 namespace chu::tests {
 void galleryTests() {
@@ -120,23 +123,69 @@ void songLevelTests() {
   check(w.filtered == std::vector<int>{0, 1}, "reset only the level filter");
 }
 
-static void selectResources(Window& w) {
-  // Wait for the worker's result while continuing to serve the UI event loop.
-  QElapsedTimer elapsed;
-  elapsed.start();
-  QEventLoop waiting;
-  QTimer poll;
-  QObject::connect(&poll, &QTimer::timeout, &waiting, [&] {
-    auto packs = w.findChild<QComboBox*>("resourcePack");
-    if ((packs && packs->isEnabled()) || elapsed.elapsed() >= 120000)
-      waiting.quit();
-  });
-  poll.start(30);
-  waiting.exec();
-  poll.stop();
+static void waitForResources(Window& w) {
   auto packs = w.findChild<QComboBox*>("resourcePack");
-  check(packs && packs->isEnabled() && packs->count() > 0,
+  check(packs != nullptr, "resource pack selector exists");
+  if (!packs->isEnabled()) {
+    struct EnabledLoop final : QEventLoop {
+      bool eventFilter(QObject*, QEvent* event) override {
+        if (event->type() == QEvent::EnabledChange) quit();
+        return false;
+      }
+    } waiting;
+    packs->installEventFilter(&waiting);
+    QTimer::singleShot(120000, &waiting, &QEventLoop::quit);
+    waiting.exec();
+  }
+  check(packs->isEnabled() && packs->count() > 0,
         "resource scan completed");
+}
+
+void taskPageTests() {
+  QTemporaryDir scratch(QDir::currentPath() + "/build/task-pages-XXXXXX");
+  check(scratch.isValid(), "isolated task pages");
+  const Path root = scratch.path().toStdWString();
+  saveText(root / L"bin" / iniName, "[packinfo]\nversion=2.50.00\n");
+  Window w(root);
+  w.setAttribute(Qt::WA_DontShowOnScreen);
+  w.data = std::make_unique<Data>(root);
+  w.navigate(Resources);
+  QPointer<QPushButton> scan = w.findChild<QPushButton*>("resourceRescan");
+  auto packs = w.findChild<QComboBox*>("resourcePack");
+  auto apply = w.findChild<QPushButton*>("resourceApply");
+  check(scan && packs && apply && scan->text() == "取消扫描",
+        "scan offers cancellation");
+  scan->click();
+  settle();
+  check(scan->text() == "重新扫描" && !packs->isEnabled() && !apply->isEnabled(),
+        "cancelled results cannot enable resource changes");
+  scan->click();
+  waitForResources(w);
+  scan->click();
+  w.navigate(Home);
+  settle();
+  check(!scan, "a pending scan does not retain a discarded page");
+
+  bool protectedWrite = false, background = false;
+  const auto mainThread = std::this_thread::get_id();
+  ui::runBatch(&w, "测试", [&](Store::Progress progress) {
+    background = std::this_thread::get_id() != mainThread;
+    QMetaObject::invokeMethod(&w, [&] {
+      if (auto dialog = w.findChild<QDialog*>()) {
+        dialog->reject();
+        protectedWrite = dialog->isVisible();
+      }
+    }, Qt::QueuedConnection);
+    progress(1, 1);
+  });
+  check(background && protectedWrite, "batch writes ignore dialog rejection");
+  rejects([&] {
+    ui::runBatch(&w, "测试", [](Store::Progress) { fail(L"batch error"); });
+  }, "batch exceptions reach the caller after the dialog closes");
+}
+
+static void selectResources(Window& w) {
+  waitForResources(w);
   auto all = w.findChild<QPushButton*>("resourceSelectAll");
   auto apply = w.findChild<QPushButton*>("resourceApply");
   check(all && apply && all->isVisible() && apply->isVisible(),

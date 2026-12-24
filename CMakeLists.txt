@@ -35,6 +35,7 @@ set(chu_sources
     src/features/settings/driver.cc
     src/features/unlock/panel.cc
     src/features/unlock/unlock.cc
+    src/ui/async_task.cc
     src/ui/task_dialog.cc
     src/ui/tray.cc
     src/ui/ui.cc

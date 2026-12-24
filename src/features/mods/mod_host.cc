@@ -5,6 +5,7 @@
 #include <shlobj.h>
 #include <shellapi.h>
 #include <sstream>
+#include <utility>
 
 namespace chu::mods {
 namespace {
@@ -14,6 +15,9 @@ Path profilePath(const Path& home, const Path& root) {
 }
 void ensure(bool yes, const wchar_t* message) {
   if (!yes) fail(message);
+}
+void checkRead(const std::stop_token& stop) {
+  if (stop.stop_requested()) fail(L"已取消读取模组设置。");
 }
 Profile parse(const Path& path) {
   if (!fs::exists(path)) return {};
@@ -118,29 +122,51 @@ void Host::release() {
   state = nullptr;
   mapping = nullptr;
 }
-void Host::load(const Path& home, const Game& game, const Catalog& catalog,
-                bool compatible) {
-  unload();
-  if (root != game.root) release();
-  root = game.root;
-  local = home;
-  settings = profilePath(home, root);
-  saved = {};
-  problem.clear();
+HostSnapshot Host::readSnapshot(const Path& home, const Game& game,
+                                bool compatible, std::stop_token stop) {
+  checkRead(stop);
+  HostSnapshot snapshot;
+  snapshot.root = game.root;
+  snapshot.local = home;
+  snapshot.settings = profilePath(home, game.root);
   try {
-    if (compatible && fs::exists(home / L"chart-constants.txt") &&
-        trim(readText(home / L"chart-constants.txt", 4096)) ==
-            utf8(game.root.wstring()))
-      constants(game, catalog, true, false);
+    const auto file = home / L"chart-constants.txt";
+    snapshot.showConstants =
+        compatible && fs::exists(file) &&
+        trim(readText(file, 4096)) == utf8(game.root.wstring());
   } catch (const std::exception&) {
   }
+  checkRead(stop);
   try {
-    saved = parse(settings);
+    snapshot.saved = parse(snapshot.settings);
     ensure(compatible, L"主程序版本不匹配。");
-    inspect(game, saved.offsets);
+    inspect(game, snapshot.saved.offsets, stop);
   } catch (const std::exception& ex) {
-    problem = wide(ex.what());
+    snapshot.problem = wide(ex.what());
   }
+  checkRead(stop);
+  return snapshot;
+}
+void Host::applySnapshot(const Game& game, const Catalog& catalog,
+                         HostSnapshot snapshot) {
+  ensure(snapshot.root == game.root, L"模组设置与当前游戏不匹配，请刷新。");
+  unload();
+  if (root != game.root) release();
+  root = std::move(snapshot.root);
+  local = std::move(snapshot.local);
+  settings = std::move(snapshot.settings);
+  saved = snapshot.saved;
+  problem = std::move(snapshot.problem);
+  if (snapshot.showConstants) {
+    try {
+      constants(game, catalog, true, false);
+    } catch (const std::exception&) {
+    }
+  }
+}
+void Host::load(const Path& home, const Game& game, const Catalog& catalog,
+                bool compatible) {
+  applySnapshot(game, catalog, readSnapshot(home, game, compatible));
 }
 void Host::constants(const Game& game, const Catalog& catalog, bool enabled,
                      bool persist) {
@@ -162,7 +188,9 @@ void Host::save(const Profile& next) {
   saveText(settings, QJsonDocument(obj).toJson().toStdString());
   saved = next;
 }
-Session Host::inspect(const Game& game, const Options& opt) {
+Session Host::inspect(const Game& game, const Options& opt,
+                      std::stop_token stop) {
+  checkRead(stop);
   ensure(game.version == "2.50.00" && opt.valid(),
          L"仅支持 MATE 2.50.00 的原版玩家选项表。");
   Session s{};
@@ -178,6 +206,7 @@ Session Host::inspect(const Game& game, const Options& opt) {
              !link(dir) && !link(app),
          L"不接受重定向的游戏路径。");
   for (unsigned i = 0; i < TrackCount; ++i) {
+    checkRead(stop);
     auto path = dir / modules[i].table;
     Table t;
     BY_HANDLE_FILE_INFORMATION info{};

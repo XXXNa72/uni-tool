@@ -32,9 +32,17 @@ class Index {
     std::optional<Label> level;
     bool visible() const { return difficulty >= 0; }
   };
+  struct Source {
+    Path jacket;
+    int id;
+    std::array<W, 6> constants;
+  };
+  static std::vector<Source> sources(std::span<const Song> songs);
   Index() = default;
-  explicit Index(std::span<const Song> songs, std::stop_token stop);
-  void add(const QImage& jacket, const Song& song);
+  explicit Index(std::span<const Source> songs, std::stop_token stop);
+  void add(const QImage& jacket, const Song& song) {
+    add(jacket, song.id, song.constants);
+  }
   // Input is just the indicated crop, at the reference resolution.
   Labels detect(const QImage& crop, const QRect& area,
                 TrackState* state = nullptr) const;
@@ -44,6 +52,7 @@ class Index {
   size_t size() const { return entries.size(); }
 
  private:
+  void add(const QImage& jacket, int id, const std::array<W, 6>& constants);
   struct Entry {
     Signature pixels;
     int id;

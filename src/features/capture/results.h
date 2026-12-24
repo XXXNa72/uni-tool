@@ -2,10 +2,10 @@
 #define UNI_TOOL_SRC_FEATURES_CAPTURE_RESULTS_H_
 
 #include "core/core.h"
+#include "ui/async_task.h"
 #include <QDateTime>
 #include <QImage>
 #include <QTimer>
-#include <future>
 
 namespace chu::capture {
 // Reference coordinates in the 1920 x 1080 results layout.
@@ -35,17 +35,25 @@ class ResultCapture {
                          std::function<void(QImage&)> paintOverlay = {});
   void start(const Game& game);
   void stop();
-  bool enabled() const { return timer.isActive(); }
+  // A refresh temporarily removes the catalog that receives completed shots.
+  void pause();
+  void resume(const Game& game, bool enabled);
+  bool enabled() const { return state == State::Active; }
+  bool writing() const { return saving.valid(); }
+  void sample(qint64 now, const std::function<QImage(QRect)>& read);
 
  private:
+  enum class State { Off, Active, Paused };
   void tick();
-  void finishSave();
+  void finishSave(const Path& target);
   std::function<void(Path)> notify;
   std::function<void(QImage&)> paintOverlay;
   QTimer timer;
+  State state = State::Off;
   Path expected, directory;
+  std::optional<Path> deferred;
   ResultDetector detector;
-  std::future<Path> saving;
+  ui::AsyncTask<Path> saving;
 };
 }  // namespace chu::capture
 

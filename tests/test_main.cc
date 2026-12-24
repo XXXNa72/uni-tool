@@ -1,4 +1,6 @@
 #include "support.h"
+#include "ui/async_task.h"
+#include <QScopeGuard>
 #include <QApplication>
 #include <QDir>
 #include <QFont>
@@ -18,6 +20,7 @@ int main(int argc, char** argv) {
   int status = 0;
   try {
     QApplication a(argc, argv);
+    const auto drain = qScopeGuard(chu::ui::drainTasks);
     a.setStyle("Fusion");
     QFont font("Microsoft YaHei UI");
     font.setPixelSize(13);
@@ -30,6 +33,7 @@ int main(int argc, char** argv) {
     screenshotDeleteTests();
     backupCleanupTests();
     startupTests();
+    taskPageTests();
     trayTests();
     songLevelTests();
     driverPickerTests();

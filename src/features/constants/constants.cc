@@ -103,17 +103,24 @@ Index::Signature Index::fingerprint(const QImage& cover, int light) {
   }
   return result;
 }
-void Index::add(const QImage& cover, const Song& song) {
+void Index::add(const QImage& cover, int id, const std::array<W, 6>& constants) {
   if (cover.width() < 16 || cover.height() < 16) return;
-  entries.push_back({fingerprint(cover, 247), song.id, song.constants});
+  entries.push_back({fingerprint(cover, 247), id, constants});
 }
-Index::Index(std::span<const Song> songs, std::stop_token stop) {
+std::vector<Index::Source> Index::sources(std::span<const Song> songs) {
+  std::vector<Source> result;
+  result.reserve(songs.size());
+  for (const auto& song : songs)
+    if (!song.jacket.empty())
+      result.push_back({song.jacket, song.id, song.constants});
+  return result;
+}
+Index::Index(std::span<const Source> songs, std::stop_token stop) {
   entries.reserve(songs.size());
   for (const auto& song : songs) {
     if (stop.stop_requested()) return;
-    if (song.jacket.empty()) continue;
     try {
-      add(readJacket(song.jacket), song);
+      add(readJacket(song.jacket), song.id, song.constants);
     } catch (const std::runtime_error&) {
       // Missing or malformed add-on jackets cannot be identified.
     }

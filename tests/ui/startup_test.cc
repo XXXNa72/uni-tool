@@ -1,28 +1,104 @@
 #include "support.h"
 #include "app/startup/startup.h"
-#include "core/read_task.h"
+#include "ui/async_task.h"
 #include "ui/widgets.h"
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QEventLoop>
 #include <QKeyEvent>
 #include <QPainter>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <cmath>
 #include <iostream>
+#include <future>
+#include <thread>
 
 namespace chu::tests {
 static void readTaskTests() {
-  std::future<bool> stopped;
+  using ui::TaskState;
+  using namespace std::chrono_literals;
+  ui::AsyncTask<int> task;
+  check(!task.valid() && task.state() == TaskState::Idle, "new task is idle");
+  std::promise<void> entered, resume;
+  auto enteredFuture = entered.get_future();
+  std::promise<bool> stopped;
+  auto oldStopped = stopped.get_future();
+  int stale = 0;
+  task.start(
+      [ready = std::move(entered), gate = resume.get_future(),
+       exit = std::move(stopped)](std::stop_token stop,
+                                  ui::TaskProgress report) mutable {
+        report(1, 3);
+        ready.set_value();
+        const auto status = gate.wait_for(5s);
+        exit.set_value(status == std::future_status::ready && stop.stop_requested());
+        return 1;
+      },
+      [&] { ++stale; }, [&](size_t, size_t) { ++stale; });
+  check(enteredFuture.wait_for(5s) == std::future_status::ready &&
+            task.state() == TaskState::Running,
+        "a read can be in flight without the UI processing events");
+  task.cancel();
+  check(!task.valid() && task.state() == TaskState::Cancelled &&
+            oldStopped.wait_for(0s) == std::future_status::timeout,
+        "cancel releases the UI before outstanding I/O returns");
+  QEventLoop loop;
+  const auto uiThread = std::this_thread::get_id();
+  int answer = 0;
+  task.start([uiThread](std::stop_token) {
+    return std::this_thread::get_id() == uiThread ? 0 : 42;
+  }, [&] {
+    if (std::this_thread::get_id() == uiThread) answer = task.get();
+    loop.quit();
+  });
+  QTimer::singleShot(4000, &loop, &QEventLoop::quit);
+  loop.exec();
+  resume.set_value();
+  check(answer == 42 && !task.valid() && task.state() == TaskState::Completed,
+        "a replacement finishes on the UI thread before the old worker exits");
+  check(oldStopped.wait_for(5s) == std::future_status::ready && oldStopped.get(),
+        "the retired worker receives a stop request");
+  task.start([](std::stop_token) -> int { throw std::runtime_error("scan"); },
+             [&] { ++stale; });
+  task.wait();
+  rejects([&] { task.get(); }, "exceptions cross the worker boundary");
+  QApplication::sendPostedEvents(&task, QEvent::MetaCall);
+  check(!task.valid() && task.state() == TaskState::Failed && stale == 0,
+        "stale results and progress cannot reach the next run");
+
+  ui::AsyncTask<void> batch;
+  int updates = 0;
+  size_t last = 0;
+  QEventLoop finished;
+  batch.start([](std::stop_token, ui::TaskProgress progress) {
+    for (size_t n = 1; n <= 1000; ++n) progress(n, 1000);
+  }, [&] { finished.quit(); }, [&](size_t n, size_t) {
+    ++updates;
+    last = n;
+  }, ui::Execution::Pool);
+  batch.wait();  // No events have been dispatched yet.
+  QTimer::singleShot(4000, &finished, &QEventLoop::quit);
+  finished.exec();
+  check(updates == 1 && last == 1000 && batch.state() == TaskState::Completed,
+        "a burst of pending updates delivers only the latest progress");
+  batch.get();
+
+  std::promise<bool> cancelled;
+  auto retired = cancelled.get_future();
   {
-    std::jthread worker;
-    stopped = startRead(worker, [](std::stop_token token) {
+    ui::AsyncTask<void> closing;
+    closing.start([ack = std::move(cancelled)](std::stop_token stop) mutable {
       std::promise<void> signal;
-      const auto ready = signal.get_future();
-      std::stop_callback notify(token, [&] { signal.set_value(); });
-      return ready.wait_for(std::chrono::seconds(3)) == std::future_status::ready;
-    });
+      auto ready = signal.get_future();
+      std::stop_callback notify(stop, [&] { signal.set_value(); });
+      ack.set_value(ready.wait_for(4s) == std::future_status::ready);
+    }, [&] { ++stale; });
   }
-  check(stopped.get(), "destroying the reader requests cancellation and joins");
+  check(retired.wait_for(5s) == std::future_status::ready && retired.get(),
+        "destroying a task requests cancellation even before the worker starts");
+  QApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+  check(stale == 0, "no callback reaches a destroyed task");
 }
 
 static void gameFolderTests() {
@@ -33,8 +109,16 @@ static void gameFolderTests() {
   w.root = w.local / L"game";
   auto scan = [&] {
     w.refresh();
-    w.loading.wait();
-    w.finish();
+    check(w.loading.valid() && !w.data,
+          "scan waits for the UI to take its result");
+    // Dispatch only queued calls, never timer events. The worker may post
+    // its notification slightly after making the future ready.
+    QDeadlineTimer deadline(5000);
+    while (w.loading.valid() && !deadline.hasExpired()) {
+      QApplication::sendPostedEvents(&w.loading, QEvent::MetaCall);
+      std::this_thread::yield();
+    }
+    check(!w.loading.valid(), "a queued call completes the scan without a timer");
     w.show();
     settle();
   };
@@ -83,6 +167,33 @@ static void gameFolderTests() {
           "cancelled startup cannot publish a partial catalog");
   scan();
   check(w.data != nullptr, "a new scan uses its own cancellation state");
+  w.refresh();
+  auto* page = w.findChild<QScrollArea*>()->widget();
+  for (auto* b : page->findChildren<QPushButton*>())
+    if (b->text() == "取消读取") b->click();
+  check(w.loading.state() == ui::TaskState::Cancelled && !w.loading.valid() &&
+            pageText().contains("已取消读取") && buttonCount("刷新") == 1,
+        "cancelling a catalog scan restores the refresh action");
+  scan();
+  check(w.data && w.error.isEmpty(), "catalog scan can restart after cancellation");
+
+  // Consume one result synchronously as the smoke test does. Its queued
+  // notification must be harmless when the next scan starts.
+  w.refresh();
+  w.loading.wait();
+  w.finish();
+  check(w.data && w.error.isEmpty(), "synchronous scan still works");
+  scan();
+  check(w.data && w.error.isEmpty(), "a stale notification cannot spoil a scan");
+
+  // Destroy the receiver before delivery, then drain any queued callbacks.
+  {
+    Window closing(w.local);
+    closing.root = w.root;
+    closing.refresh();
+    closing.loading.wait();
+  }
+  QApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
 }
 
 static void greetingMotionTests() {
@@ -209,8 +320,13 @@ void startupTests() {
             splash.accessibleName().startsWith("uni-tool "),
         "consistent application name");
   splash.setAttribute(Qt::WA_DontShowOnScreen);
-  std::promise<std::unique_ptr<Data>> scan;
-  w.loading = scan.get_future();
+  w.loading.start([](std::stop_token stop) {
+    std::promise<void> finished;
+    auto signal = finished.get_future();
+    std::stop_callback notify(stop, [&] { finished.set_value(); });
+    signal.wait();
+    return std::unique_ptr<Data>{};
+  }, [] {});
   splash.start();
   if (splash.isVisible()) {
     const auto first = splash.grab().toImage();
@@ -224,7 +340,7 @@ void startupTests() {
     check(!splash.isVisible() && w.isVisible() && w.loading.valid(),
           "skip while scan pending");
     w.hide();
-    w.loading = {};
+    w.loading.cancel();
     splash.start();
     waitFor(greeting::durationMs + 300);
     check(!splash.isVisible() && w.isVisible(), "automatic startup transition");

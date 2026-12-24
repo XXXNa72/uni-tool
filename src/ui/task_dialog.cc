@@ -1,8 +1,9 @@
 #include "ui/task_dialog.h"
+#include "ui/async_task.h"
 #include "ui/widgets.h"
 #include <QDialog>
 #include <QProgressBar>
-#include <atomic>
+#include <QScopeGuard>
 
 namespace chu::ui {
 void runBatch(QWidget* parent, const QString& title,
@@ -21,24 +22,22 @@ void runBatch(QWidget* parent, const QString& title,
   bar->setRange(0, 0);
   layout->addWidget(bar);
   layout->addWidget(label(hint, "muted"));
-  std::atomic<int> percent{-1};
-  auto job = std::async(std::launch::async, [&] {
-    work([&](size_t done, size_t total) {
-      if (total)
-        percent.store(int(100 * done / total), std::memory_order_relaxed);
-    });
+  AsyncTask<void> job;
+  job.start(
+      [work = std::move(work)](std::stop_token, Store::Progress progress) {
+        work(std::move(progress));
+      },
+      [&dialog] { dialog.accept(); },
+      [bar](size_t done, size_t total) {
+        if (!total) return;
+        bar->setRange(0, 100);
+        bar->setValue(int(100 * done / total));
+      });
+  // A write may reference its caller's stack. Even if the modal loop exits
+  // early, keep those references alive through verification and rollback.
+  const auto finishWrite = qScopeGuard([&] {
+    if (job.valid()) job.wait();
   });
-  QTimer poll;
-  QObject::connect(&poll, &QTimer::timeout, &dialog, [&] {
-    const int value = percent.load(std::memory_order_relaxed);
-    if (value >= 0) {
-      bar->setRange(0, 100);
-      bar->setValue(value);
-    }
-    if (job.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-      dialog.accept();
-  });
-  poll.start(60);
   dialog.exec();
   job.get();
 }

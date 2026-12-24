@@ -1,6 +1,7 @@
 #include "features/capture/results.h"
 #include "features/capture/game_window.h"
 #include <QTemporaryFile>
+#include <utility>
 
 namespace chu::capture {
 namespace {
@@ -173,42 +174,73 @@ ResultCapture::ResultCapture(std::function<void(Path)> onSaved,
 }
 
 void ResultCapture::start(const Game& game) {
-  if (directory != game.screens) detector = {};
-  expected = game.bin / appName;
-  directory = game.screens;
-  timer.start(200);
+  resume(game, true);
 }
 
 void ResultCapture::stop() {
   timer.stop();
-  if (saving.valid()) finishSave();
+  state = State::Off;
+  deferred.reset();
 }
 
-void ResultCapture::finishSave() {
+void ResultCapture::pause() {
+  timer.stop();
+  state = State::Paused;
+}
+
+void ResultCapture::resume(const Game& game, bool active) {
+  if (directory != game.screens) {
+    detector = {};
+    deferred.reset();
+  }
+  expected = game.bin / appName;
+  directory = game.screens;
+  state = active ? State::Active : State::Off;
+  if (enabled() && !writing())
+    timer.start(200);
+  else
+    timer.stop();
+  if (auto saved = std::exchange(deferred, std::nullopt))
+    notify(std::move(*saved));
+}
+
+void ResultCapture::finishSave(const Path& target) {
   Path saved;
   try {
     saved = saving.get();
   } catch (const std::exception&) {
     // Report the error in the tool without stealing focus from the game.
   }
-  notify(std::move(saved));
+  if (enabled()) timer.start(200);
+  // A failed save has no filename, so check its original folder as well.
+  if (target != directory) return;
+  if (state == State::Paused)
+    deferred = std::move(saved);
+  else
+    notify(std::move(saved));
 }
 
 void ResultCapture::tick() {
-  if (saving.valid()) {
-    if (saving.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-      finishSave();
-    return;
-  }
   const auto window = GetForegroundWindow();
-  auto frame = detector.sample(qint64(GetTickCount64()), [&](QRect area) {
+  sample(qint64(GetTickCount64()), [&](QRect area) {
     return readGame(window, expected, area);
   });
+}
+
+void ResultCapture::sample(qint64 now, const std::function<QImage(QRect)>& read) {
+  if (!enabled() || writing()) return;
+  auto frame = detector.sample(now, read);
   if (frame.isNull()) return;
   // Use the current UI settings here. Only the finished pixels go to the
   // writer, which can outlive a change of game directory or overlay.
   if (paintOverlay) paintOverlay(frame);
-  saving = std::async(std::launch::async, saveResult, directory,
-                      std::move(frame), QDateTime::currentDateTime());
+  // Stopping capture must never interrupt a PNG write already in progress.
+  saving.start(
+      [target = directory, frame = std::move(frame),
+       when = QDateTime::currentDateTime()](std::stop_token) {
+        return saveResult(target, frame, when);
+      },
+      [this, target = directory] { finishSave(target); });
+  timer.stop();
 }
 }  // namespace chu::capture

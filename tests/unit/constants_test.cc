@@ -54,7 +54,8 @@ static void indexCancellationTests() {
   dds[97] = 0x07;
   dds[100] = 0x1f;
   write(song.jacket, dds);
-  const std::array songs{song};
+  auto songs = constants::Index::sources(std::array{song});
+  song.jacket.clear();
   std::stop_source cancelled;
   cancelled.request_stop();
   check(constants::Index(songs, cancelled.get_token()).size() == 0 &&

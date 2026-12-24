@@ -1,5 +1,4 @@
 #include "ui/widgets.h"
-#include "core/read_task.h"
 #include "ui/theme.h"
 #include "ui/task_dialog.h"
 #include "features/constants/constants.h"
@@ -177,12 +176,6 @@ Window::Window(Path base, MoveToTrash trash)
   foot->addWidget(status, 1);
   footer = label({}, "muted");
   foot->addWidget(footer);
-  poll.setInterval(45);
-  connect(&poll, &QTimer::timeout, this, [this] {
-    if (loading.valid() &&
-        loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-      finish();
-  });
   applyTheme();
   updateStatus();
 }
@@ -228,7 +221,7 @@ void Window::applyTheme() {
 
 void Window::refresh() {
   if (loading.valid()) return;
-  resultCapture.stop();
+  resultCapture.pause();
   captureError.clear();
   runtimeHost.unload();
   QPixmapCache::clear();
@@ -238,31 +231,43 @@ void Window::refresh() {
   filtered.clear();
   selectedPhotos.clear();
   songPage = photoPage = 0;
-  loading = startRead(catalogWorker, [path = root](std::stop_token stop) {
+  auto scan = [path = root, home = local](std::stop_token stop) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)))
       fail(L"无法初始化曲库读取组件");
     struct Com {
       ~Com() { CoUninitialize(); }
     } com;
-    return std::make_unique<Data>(path, stop);
-  });
+    auto loaded = std::make_unique<Data>(path, stop);
+    loaded->runtime = mods::Host::readSnapshot(
+        home, loaded->game, loaded->app.valid(), stop);
+    loaded->captureEnabled = preference(home / L"result-capture.txt") ==
+                             utf8(loaded->game.root.wstring());
+    return loaded;
+  };
+  try {
+    loading.start(std::move(scan), [this] { finish(); });
+  } catch (const std::exception& e) {
+    resultCapture.stop();
+    error = QString::fromUtf8(e.what());
+  }
   navigate(page);
-  poll.start();
 }
 void Window::finish() {
-  poll.stop();
+  if (!loading.valid()) return;
   try {
-    data = loading.get();
-    root = data->game.root;
-    runtimeHost.load(local, data->game, data->catalog, data->app.valid());
-    if (preference(local / L"result-capture.txt") == utf8(root.wstring()))
-      resultCapture.start(data->game);
+    auto loaded = loading.get();
+    runtimeHost.applySnapshot(loaded->game, loaded->catalog,
+                              std::move(loaded->runtime));
+    root = loaded->game.root;
+    data = std::move(loaded);
+    resultCapture.resume(data->game, data->captureEnabled);
   } catch (const GameNotFound& e) {
     gameNotFound = true;
     error = QString::fromUtf8(e.what());
   } catch (const std::exception& e) {
     error = QString::fromUtf8(e.what());
   }
+  if (!data) resultCapture.stop();
   navigate(page);
   if (!notice.isEmpty()) {
     updateStatus(notice);
@@ -319,10 +324,21 @@ void Window::navigate(Page p) {
     if (!data) {
       if (loading.valid()) {
         section("正在读取游戏目录", "正在检查本地文件并建立乐曲索引…");
+        auto actions = row();
         auto progress = new QProgressBar;
         progress->setRange(0, 0);
         progress->setFixedHeight(5);
-        content->addWidget(progress);
+        actions->addWidget(progress, 1);
+        actions->addWidget(button("取消读取", [this] {
+          if (!loading.valid()) return;
+          loading.cancel();
+          resultCapture.stop();
+          notice.clear();
+          navigate(page);
+        }, 0xe8bb));
+        content->addLayout(actions);
+      } else if (loading.state() == TaskState::Cancelled) {
+        section("已取消读取", "点击右上角的「刷新」重新读取，或选择其他目录。");
       } else if (gameNotFound) {
         section("没找到游戏文件夹",
                 "点击右上角的「选择目录」，选中游戏所在的文件夹。");

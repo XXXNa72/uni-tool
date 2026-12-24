@@ -1,6 +1,6 @@
 #include "features/constants/constants.h"
-#include "core/read_task.h"
 #include "features/capture/game_window.h"
+#include "ui/async_task.h"
 #include "ui/ui.h"
 #include <QPainter>
 #include <QTimer>
@@ -89,17 +89,35 @@ class NumberWindow final : public QWidget {
 };
 class Monitor final : public Overlay {
   Path expected;
-  // The host unloads this monitor before replacing the catalog.
-  std::span<const Song> songs;
-  std::future<Index> indexing;
-  std::jthread indexWorker;
+  // A pending cover read can safely outlive the catalog or this monitor.
+  std::shared_ptr<const std::vector<Index::Source>> songs;
   std::optional<Index> index;
   Index::TrackState track;
   QTimer timer;
   std::array<std::unique_ptr<NumberWindow>, 5> numbers;
+  ui::AsyncTask<Index> indexing;
   void hideFrom(size_t i = 0) {
     for (; i < numbers.size(); ++i)
       if (numbers[i]) numbers[i]->hide();
+  }
+  void indexReady() {
+    try {
+      index.emplace(indexing.get());
+      songs.reset();
+    } catch (const std::exception&) {
+      timer.start(1000);
+      return;
+    }
+    timer.start(150);
+    refresh();
+  }
+  void refresh() {
+    try {
+      tick();
+    } catch (const std::exception&) {
+      hideFrom();
+      timer.start(1000);
+    }
   }
   void tick() {
     HWND window = GetForegroundWindow();
@@ -110,16 +128,12 @@ class Monitor final : public Overlay {
       return;
     }
     if (!index) {
-      if (!indexing.valid()) {
-        indexing = startRead(indexWorker, [source = songs](std::stop_token stop) {
-          return Index(source, stop);
-        });
-        return;
-      }
-      if (indexing.wait_for(std::chrono::milliseconds(0)) !=
-          std::future_status::ready)
-        return;
-      index.emplace(indexing.get());
+      // No frames can be recognized before the index is ready.
+      timer.stop();
+      indexing.start(
+          [source = songs](std::stop_token stop) { return Index(*source, stop); },
+          [this] { indexReady(); });
+      return;
     }
     RECT r{};
     POINT origin{};
@@ -151,15 +165,10 @@ class Monitor final : public Overlay {
 
  public:
   Monitor(const Game& game, const Catalog& source)
-      : expected(game.bin / appName), songs(source.songs) {
-    connect(&timer, &QTimer::timeout, this, [this] {
-      try {
-        tick();
-      } catch (const std::exception&) {
-        hideFrom();
-        timer.setInterval(1000);
-      }
-    });
+      : expected(game.bin / appName),
+        songs(std::make_shared<const std::vector<Index::Source>>(
+            Index::sources(source.songs))) {
+    connect(&timer, &QTimer::timeout, this, &Monitor::refresh);
     timer.start(150);
   }
   void paintResult(QImage& frame) const override {

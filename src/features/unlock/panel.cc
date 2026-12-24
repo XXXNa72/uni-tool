@@ -1,4 +1,5 @@
 #include "features/unlock/unlock.h"
+#include "ui/async_task.h"
 #include "ui/task_dialog.h"
 #include "ui/widgets.h"
 #include <QSignalBlocker>
@@ -8,8 +9,6 @@
 #include <QProgressBar>
 #include <QSortFilterProxyModel>
 #include <QStringListModel>
-#include <QThreadPool>
-#include <atomic>
 
 namespace chu {
 using namespace ui;
@@ -82,10 +81,6 @@ class ResourcePanel final : public QFrame {
     QProgressBar* bar;
     QLabel *opened, *locked, *skipped, *pending;
   };
-  struct Scan {
-    std::stop_source stop;
-    std::atomic<size_t> done{0}, total{0};
-  };
   const Game game;
   const Path local;
   const std::function<void(QString)> report;
@@ -94,9 +89,7 @@ class ResourcePanel final : public QFrame {
   QComboBox *pack = new FilterBox, *mode = new FilterBox;
   QPushButton *all, *apply, *rescan;
   QLabel *message = label({}, "muted"), *summary = label({}, "bold");
-  QTimer timer;
-  std::shared_ptr<Scan> scan;
-  std::future<unlock::Inventory> result;
+  AsyncTask<unlock::Inventory> scan;
   bool opening() const { return mode->currentIndex() == 0; }
   bool matches(const unlock::Entry& e, const W& scope) const {
     return (scope.empty() || e.pack == scope) && e.open != opening() &&
@@ -109,7 +102,7 @@ class ResourcePanel final : public QFrame {
     }
   }
   void updateSelection() {
-    if (result.valid()) return;
+    if (!pack->isEnabled() || scan.valid()) return;
     const W scope = pack->currentData().toString().toStdWString();
     struct Counts {
       size_t open = 0, closed = 0, pending = 0;
@@ -157,50 +150,54 @@ class ResourcePanel final : public QFrame {
              ? (available ? "  ·  只修改未解锁的资源" : "  ·  暂无可解锁项")
              : "  ·  重新锁定跳过 A000，撤销操作请恢复备份"));
   }
+  void setScanButton(bool scanning) {
+    const int code = scanning ? 0xe8bb : 0xe72c;
+    rescan->setProperty("symbolCode", code);
+    rescan->setIcon(symbol(code, 16));
+    rescan->setText(scanning ? "取消扫描" : "重新扫描");
+  }
   void startScan() {
     resetSelection();
+    inventory = {};
     for (auto& c : categories) {
       c.toggle->setEnabled(false);
       c.bar->setValue(0);
       for (auto* value : {c.opened, c.locked, c.skipped, c.pending})
         value->setText("—");
     }
-    for (auto* b : {all, apply, rescan}) b->setEnabled(false);
+    all->setEnabled(false);
+    apply->setEnabled(false);
     pack->setEnabled(false);
     mode->setEnabled(false);
     message->setText("正在读取本地资源…");
     summary->clear();
-    scan = std::make_shared<Scan>();
-    // A page can be replaced while a scan is pending. The worker never owns a
-    // widget.
-    auto task = std::make_shared<std::packaged_task<unlock::Inventory()>>(
-        [g = game, state = scan] {
-          auto progress = [state](size_t done, size_t total) {
-            state->total = total;
-            state->done = done;
-          };
-          return unlock::scan(g, {}, progress, state->stop.get_token());
-        });
-    result = task->get_future();
-    QThreadPool::globalInstance()->start([task] { (*task)(); });
-    timer.start(65);
-  }
-  void poll() {
-    if (result.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-      if (scan->total)
-        message->setText(QString("正在扫描  %1 / %2")
-                             .arg(number(scan->done), number(scan->total)));
-      return;
-    }
-    timer.stop();
-    rescan->setEnabled(true);
     try {
-      inventory = result.get();
+      scan.start(
+          [g = game](std::stop_token stop, Store::Progress progress) {
+            return unlock::scan(g, {}, std::move(progress), stop);
+          },
+          [this] { finishScan(); },
+          [this](size_t done, size_t total) {
+            if (total)
+              message->setText(QString("正在扫描  %1 / %2")
+                                    .arg(number(done), number(total)));
+          },
+          Execution::Pool);
+      setScanButton(true);
+    } catch (const std::exception&) {
+      setScanButton(false);
+      message->setText("暂时无法开始扫描，请稍后重试。");
+    }
+  }
+  void finishScan() {
+    setScanButton(false);
+    try {
+      inventory = scan.get();
       pack->setEnabled(true);
       mode->setEnabled(true);
       updateSelection();
-    } catch (const std::exception& e) {
-      message->setText(QString::fromUtf8(e.what()));
+    } catch (const std::exception&) {
+      message->setText("未能读取资源，请检查游戏目录后重新扫描。");
     }
   }
   void submit() {
@@ -248,7 +245,13 @@ class ResourcePanel final : public QFrame {
     toolbar->addWidget(label("操作", "bold"));
     toolbar->addWidget(mode);
     toolbar->addStretch();
-    rescan = button("重新扫描", [this] { startScan(); }, 0xe72c);
+    rescan = button("重新扫描", [this] {
+      if (!scan.valid()) return startScan();
+      scan.cancel();
+      setScanButton(false);
+      message->setText("已取消扫描，可重新扫描。");
+    });
+    rescan->setObjectName("resourceRescan");
     toolbar->addWidget(rescan);
     layout->addLayout(toolbar);
     layout->addWidget(line());
@@ -336,10 +339,8 @@ class ResourcePanel final : public QFrame {
         resetSelection();
         updateSelection();
       });
-    connect(&timer, &QTimer::timeout, this, [this] { poll(); });
     startScan();
   }
-  ~ResourcePanel() override { scan->stop.request_stop(); }
 };
 }  // namespace
 

@@ -5,6 +5,7 @@
 #include <QProcess>
 #include <cstring>
 #include <iostream>
+#include <utility>
 
 namespace chu::tests {
 void runtimeTests(const Game& live, const Path& work, const Path& bin) {
@@ -119,6 +120,31 @@ void runtimeTests(const Game& live, const Path& work, const Path& bin) {
   check(saved.active() && saved.offsets.delta[Play] == 30 &&
             saved.offsets.delta[Judge] == -30,
         "profile restored");
+  {
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    rejects([&] {
+      mods::Host::readSnapshot(local, target, true, cancelled.get_token());
+    }, "cancelled profile read cannot publish a snapshot");
+
+    const auto flag = local / L"chart-constants.txt";
+    saveText(flag, utf8(target.root.wstring()));
+    auto snapshot = mods::Host::readSnapshot(local, target, true);
+    // Only change the temporary preferences, after the worker's read.
+    saveText(flag, "");
+    auto disabled = saved;
+    disabled.enabled = false;
+    host.save(disabled);
+    Catalog catalog;
+    mods::Host restored;
+    rejects([&] { restored.applySnapshot(live, catalog, snapshot); },
+            "a snapshot belongs to a single game directory");
+    restored.applySnapshot(target, catalog, std::move(snapshot));
+    check(restored.profile().active() && restored.constantsEnabled() &&
+              restored.problem.empty(),
+          "applying a snapshot does not reread the profile or overlay flag");
+    host.save(saved);
+  }
   const auto probeSource =
       fs::current_path() / L"build" / L"runtime" / L"fixture" / L"bin";
   check(fs::is_regular_file(probeSource / L"OptionProbe.exe") &&

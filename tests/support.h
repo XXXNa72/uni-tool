@@ -38,6 +38,7 @@ void galleryTests();
 void screenshotDeleteTests();
 void backupCleanupTests();
 void startupTests();
+void taskPageTests();
 void trayTests();
 void songLevelTests();
 void driverPickerTests();

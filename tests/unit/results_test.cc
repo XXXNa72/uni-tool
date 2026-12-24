@@ -1,11 +1,15 @@
 #include "support.h"
 #include "features/capture/game_window.h"
 #include "features/capture/results.h"
+#include <QCoreApplication>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QDir>
+#include <QEvent>
 #include <QImageReader>
 #include <QPainter>
 #include <QTemporaryDir>
+#include <thread>
 
 namespace chu::tests {
 namespace {
@@ -90,6 +94,83 @@ void checkResultFiles(const QImage& frame) {
   rejects([&] { saveResult(first, frame, when); },
           "a regular file cannot be used as a screenshot folder");
 }
+
+void checkQueuedWrites(const QImage& frame) {
+  QTemporaryDir scratch(QDir::currentPath() + "/build/result-writes-XXXXXX");
+  check(scratch.isValid(), "isolated asynchronous screenshots");
+  auto game = [&](const W& name) {
+    auto root = Path(scratch.path().toStdWString()) / name;
+    saveText(root / L"bin" / iniName, "[packinfo]\nversion=2.50.00\n");
+    return Game(root);
+  };
+  const auto first = game(L"first"), second = game(L"second");
+  std::vector<Path> saved;
+  ResultCapture shots([&](Path path) { saved.push_back(std::move(path)); });
+  qint64 now = 1000;
+  auto play = [&] {
+    for (int i = 0; i < 4; ++i, now += 200) {
+      shots.sample(now, [&](QRect area) {
+        return area.isNull() ? frame : frame.copy(area);
+      });
+    }
+  };
+  auto deliver = [&] {
+    QDeadlineTimer deadline(5000);
+    while (shots.writing() && !deadline.hasExpired()) {
+      QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+      std::this_thread::yield();
+    }
+    check(!shots.writing(), "PNG completion needs no sampling timer");
+  };
+
+  shots.start(first);
+  play();
+  shots.stop();
+  check(shots.writing() && saved.empty() && !shots.enabled(),
+        "turning capture off leaves the write in progress");
+  deliver();
+  check(saved.size() == 1 && saved.back().parent_path() == first.screens &&
+            fs::is_regular_file(saved.back()) && !shots.enabled(),
+        "a pending shot survives stop without restarting detection");
+  shots.start(first);
+  play();
+  check(!shots.writing(), "reenabling capture does not duplicate the score");
+
+  shots.start(second);
+  play();
+  shots.pause();
+  deliver();
+  check(saved.size() == 1, "hold completed shot during catalog replacement");
+  shots.resume(second, true);
+  check(saved.size() == 2 && saved.back().parent_path() == second.screens,
+        "a same-folder refresh receives the completed shot");
+
+  shots.start(first);
+  play();
+  check(shots.writing(), "a new result starts a separate write");
+  shots.pause();
+  shots.resume(second, true);
+  deliver();
+  Catalog catalog;
+  catalog.scanPhotos(first);
+  check(saved.size() == 2 && shots.enabled() && catalog.photos.size() == 2,
+        "a late completion is isolated from a different game folder");
+
+  auto invalid = first;
+  invalid.screens = first.bin / iniName;
+  shots.start(invalid);
+  play();
+  deliver();
+  check(saved.size() == 3 && saved.back().empty() && shots.enabled(),
+        "a write failure reports once and releases the writer");
+  shots.start(first);
+  shots.start(invalid);
+  play();
+  shots.pause();
+  shots.resume(first, true);
+  deliver();
+  check(saved.size() == 3, "a previous folder's failure cannot affect this game");
+}
 }  // namespace
 
 void resultTests() {
@@ -140,5 +221,6 @@ void resultTests() {
   check(race.poll(zero, 8) == 1 && race.last == zero,
         "a rejected frame does not use up the shot and zero scores are valid");
   checkResultFiles(scaledResult);
+  checkQueuedWrites(result);
 }
 }  // namespace chu::tests

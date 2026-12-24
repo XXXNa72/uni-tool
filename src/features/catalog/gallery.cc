@@ -64,7 +64,10 @@ void Window::resultSaved(Path path) {
     auto& photos = data->catalog.photos;
     auto pos = std::lower_bound(photos.begin(), photos.end(), path,
                                 std::greater<Path>());
-    if (pos == photos.end() || *pos != path) photos.insert(pos, path);
+    // A refresh may have already scanned this PNG before its queued callback.
+    // Preserve any selection the user has since made in the new catalog.
+    if (pos != photos.end() && *pos == path) return;
+    photos.insert(pos, path);
     selectedPhotos.erase(path);
     if (!deletingPhotos && selectedPhotos.empty()) photoPage = 0;
     captureError.clear();

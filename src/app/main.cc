@@ -1,10 +1,12 @@
 #include "ui/ui.h"
 #include "app/startup/startup.h"
+#include <QScopeGuard>
 int main(int argc, char** argv) {
   if (FAILED(OleInitialize(nullptr))) return 1;
   int result = 1;
   try {
     QApplication app(argc, argv);
+    const auto drain = qScopeGuard(chu::ui::drainTasks);
     app.setApplicationName(chu::productName);
     app.setStyle("Fusion");
     QFont font("Microsoft YaHei UI");
