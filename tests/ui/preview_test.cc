@@ -4,6 +4,7 @@
 #include <QAbstractScrollArea>
 #include <QDialog>
 #include <QDir>
+#include <QMouseEvent>
 #include <QSlider>
 #include <QScrollBar>
 #include <QTemporaryDir>
@@ -73,12 +74,34 @@ static bool checkAirPixels(const QImage& image) {
   }
   return mint > 40 && pink > 40 && spine > 80;
 }
+// Click an actual digit on the isolated 500 ms row, at the display's scale.
+static bool clickFirstDivision(QWidget* canvas, const QImage& shown,
+                               const QImage& hidden, QSlider* slider) {
+  for (int y = shown.height() * 2 / 3; y < shown.height(); ++y) {
+    for (int x = 0; x < shown.width() / 3; ++x) {
+      if (shown.pixel(x, y) == hidden.pixel(x, y) ||
+          shown.pixelColor(x, y).red() < 190)
+        continue;
+      const auto pos = QPointF(x, y) / shown.devicePixelRatio();
+      const auto global = canvas->mapToGlobal(pos);
+      QMouseEvent down(QEvent::MouseButtonPress, pos, global, Qt::LeftButton,
+                       Qt::LeftButton, Qt::NoModifier);
+      QMouseEvent up(QEvent::MouseButtonRelease, pos, global, Qt::LeftButton,
+                     Qt::NoButton, Qt::NoModifier);
+      QApplication::sendEvent(canvas, &down);
+      QApplication::sendEvent(canvas, &up);
+      return slider->value() == 500;
+    }
+  }
+  return false;
+}
 void verifyPreview(QWidget* parent, const Song& sample, int difficulty,
                    int position, QString prefix) {
   QTemporaryDir scratch(QDir::currentPath() + "/build/preview-XXXXXX");
   check(scratch.isValid(), "isolated preview test settings");
   Path work(scratch.path().toStdWString());
   bool toggled = false, seeked = false, zoomed = false;
+  bool divisions = false, divisionSeek = false;
   const bool synthetic = sample.id < 0;
   bool metadata = false, bands = false, switched = false, timing = false,
        air = false;
@@ -89,6 +112,7 @@ void verifyPreview(QWidget* parent, const Song& sample, int difficulty,
       auto* dlg = qobject_cast<QDialog*>(item);
       if (!dlg || dlg->objectName() != "preview") continue;
       auto* option = dlg->findChild<QAbstractButton*>("showWindows");
+      auto* grid = dlg->findChild<QAbstractButton*>("showDivisions");
       auto* area = dlg->findChild<QAbstractScrollArea*>("chartView");
       auto* slider = dlg->findChild<QSlider*>("timeline");
       if (area && slider && option) {
@@ -130,11 +154,12 @@ void verifyPreview(QWidget* parent, const Song& sample, int difficulty,
                   slider->value() == position;
         if (!synthetic) {
           for (auto* b : dlg->findChildren<QPushButton*>("zoom")) {
-            if (!b->text().startsWith("6 ")) continue;
+            if (!b->text().startsWith("6 ") && !b->text().startsWith("12 "))
+              continue;
             b->click();
             settle();
-            dlg->grab().save(prefix + "-six.png");
-            break;
+            dlg->grab().save(prefix + (b->text().startsWith("6 ") ? "-six.png"
+                                                                    : "-twelve.png"));
           }
         }
         for (auto* b : dlg->findChildren<QPushButton*>("zoom")) {
@@ -145,11 +170,30 @@ void verifyPreview(QWidget* parent, const Song& sample, int difficulty,
           settle();
           const auto enlarged = canvas->grab().toImage();
           if (synthetic) air = checkAirPixels(enlarged);
+          if (grid && grid->isChecked()) {
+            grid->click();
+            const auto hidden = canvas->grab().toImage();
+            grid->click();
+            divisions = enlarged != hidden && canvas->grab().toImage() == enlarged &&
+                        slider->value() == position && !option->isChecked();
+            // The label gutter is outside the playable lanes. Its switch must
+            // not resize or shift the underlying keys or timing bands.
+            for (int i = 0; i < 3 && divisions; ++i) {
+              const int w = enlarged.width() / 3;
+              const QRect tracks(i * w + w / 4, 0, w / 2, enlarged.height());
+              divisions = hidden.copy(tracks) == enlarged.copy(tracks);
+            }
+            if (synthetic && divisions) {
+              divisionSeek = clickFirstDivision(canvas, enlarged, hidden, slider);
+              slider->setValue(position);
+            }
+          }
           option->click();
           settle();
           if (synthetic)
             bands = checkBandPixels(enlarged, canvas->grab().toImage());
           dlg->grab().save(prefix + "-detail.png");
+          if (grid) grid->click();
           break;
         }
       }
@@ -163,6 +207,7 @@ void verifyPreview(QWidget* parent, const Song& sample, int difficulty,
   previewChart(parent, sample, difficulty, work);
 
   if (synthetic) {
+    check(divisionSeek, "clicking a subdivision label seeks to the exact note");
     check(air, "AIR markers, hold spine and action color");
     check(metadata, "chart designer and BPM range");
     check(switched, "stale designer or cross-difficulty fallback");
@@ -172,9 +217,11 @@ void verifyPreview(QWidget* parent, const Song& sample, int difficulty,
   check(toggled, "timing overlay must be reversible");
   check(seeked, "preview seek");
   check(zoomed, "zoom should not change the time");
+  check(divisions, "subdivision labels toggle without disturbing notes");
   auto saved = Ini{readText(work / L"preview.ini", 4096)};
   check(saved.get("view", "windows") == "1" &&
-            saved.get("view", "columns") == "3",
+            saved.get("view", "columns") == "3" &&
+            saved.get("view", "divisions") == "0",
         "persist preview choices");
 }
 }  // namespace chu::tests

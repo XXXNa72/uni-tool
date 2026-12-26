@@ -4,6 +4,7 @@
 #include <QTemporaryDir>
 #include <QWidget>
 #include <cmath>
+#include <initializer_list>
 #include <iostream>
 
 namespace chu::tests {
@@ -95,6 +96,60 @@ static void judgmentTests() {
     }
 }
 
+static void divisionTests() {
+  struct Position {
+    int tick, numerator, denominator;
+  };
+  auto expect = [](const Chart& chart, std::initializer_list<Position> expected) {
+    check(chart.onsets.size() == expected.size(), "one marker per onset tick");
+    size_t i = 0;
+    for (auto [tick, numerator, denominator] : expected) {
+      const auto& onset = chart.onsets[i++];
+      check(onset.tick == tick && onset.numerator == numerator &&
+                onset.denominator == denominator,
+            "onset gives a reduced fraction of its current measure");
+      check(std::abs(onset.ms - chart.timeAt(tick)) < .001,
+            "measure position aligns with the rendered onset");
+    }
+  };
+  auto tempo = Chart::parse(
+      "RESOLUTION 384\nBPM 0 0 120\nBPM 0 96 240\n"
+      "TAP 0 0 0 4\nTAP 0 12 0 4\nTAP 0 16 0 4\nTAP 0 24 0 4\n"
+      "TAP 0 32 0 4\nTAP 0 48 0 4\nTAP 0 64 0 4\nTAP 0 72 0 4\n"
+      "TAP 0 96 0 4\nTAP 0 120 0 4\n");
+  // The run across the tempo change reads 3/16, 1/4, 5/16.
+  expect(tempo, {{0, 0, 1}, {12, 1, 32}, {16, 1, 24}, {24, 1, 16},
+                 {32, 1, 12}, {48, 1, 8}, {64, 1, 6}, {72, 3, 16},
+                 {96, 1, 4}, {120, 5, 16}});
+  check(std::abs(tempo.onsets.back().ms - 562.5) < .001,
+        "tempo changes elapsed time without changing the grid");
+  expect(Chart::parse("BPM 0 0 120\nTAP 0 80 0 4\nTAP 0 96 0 4\n"
+                      "TAP 0 112 0 4\nTAP 1 84 0 4\nTAP 1 96 0 4\n"
+                      "TAP 1 108 0 4\n"),
+         {{80, 5, 24}, {96, 1, 4}, {112, 7, 24},
+          {468, 7, 32}, {480, 1, 4}, {492, 9, 32}});
+  expect(Chart::parse("BPM 0 0 120\nTAP 0 288 0 4\nTAP 1 0 0 4\n"
+                      "TAP 1 24 0 4\nTAP 1 96 0 4\nTAP 1 288 0 4\n"),
+         {{288, 3, 4}, {384, 0, 1}, {408, 1, 16}, {480, 1, 4}, {672, 3, 4}});
+
+  // The chord has one marker. The joined slide and decorative AIR line add
+  // no intermediate markers. The hold ends on the new 6/8 grid.
+  expect(Chart::parse(
+             "BPM 0 0 120\nMET 0 108 8 6\n"
+             "HLD 0 0 0 4 132\nTAP 0 0 4 4\nAIR 0 0 4 4 TAP DEF\n"
+             "SLC 0 24 8 4 24 10 4\nSLD 0 48 10 4 24 12 4\n"
+             "ALD 0 84 0 4 TAP 0 8 4 4\nTAP 0 108 0 4\nTAP 0 156 0 4\n"
+             "TAP 1 12 0 4\nTAP 1 60 0 4\n"),
+         {{0, 0, 1}, {24, 1, 16}, {72, 3, 16}, {108, 0, 1},
+          {132, 1, 12}, {156, 1, 6}, {396, 0, 1}, {444, 1, 6}});
+  expect(Chart::parse("RESOLUTION 1000\nBPM 0 0 120\nTAP 1 50 0 4\n"),
+         {{1050, 1, 20}});
+  // A 3/16 measure at this resolution lasts exactly 187.5 ticks.
+  expect(Chart::parse("RESOLUTION 1000\nBPM 0 0 120\nMET 0 0 16 3\n"
+                      "TAP 0 187 0 4\nTAP 0 188 0 4\nTAP 0 375 0 4\n"),
+         {{187, 374, 375}, {188, 1, 375}, {375, 0, 1}});
+}
+
 void chartTests() {
   check(chartConstant(10, 0) == L"10.0" && chartConstant(14, 10) == L"14.1" &&
             chartConstant(14, 50) == L"14.5" &&
@@ -113,6 +168,7 @@ void chartTests() {
             levelSample.levelText(4, true).empty(),
         "preserve WE, unknown and absent charts");
   judgmentTests();
+  divisionTests();
   fs::create_directories(fs::current_path() / L"build" / L"views");
   QWidget host;
   host.setAttribute(Qt::WA_DontShowOnScreen);
@@ -130,7 +186,7 @@ void chartTests() {
   }
   content +=
       "AIR 2 96 2 4 TAP DEF\nAHD 2 192 8 8 TAP 288 DEF\nADW 3 192 8 8 TAP "
-      "DEF\n";
+      "DEF\nTAP 4 72 0 4\nTAP 4 120 8 4\n";
   auto score = chu::Chart::parse(content);
   check(score.bpmAt(999.) == 120 && score.bpmAt(1000.) == 240 &&
             score.tickAt(1000.) == 192 && score.timeAt(192) == 1000.,
@@ -138,7 +194,7 @@ void chartTests() {
   check(score.notes[2].kind == Kind::Tap && score.notes[3].kind == Kind::Air &&
             score.notes[2].start == score.notes[3].start,
         "simultaneous notes retain their order in the chart");
-  if (score.notes.size() != 69 || std::abs(score.timeAt(96) - 500.) > .01 ||
+  if (score.notes.size() != 71 || std::abs(score.timeAt(96) - 500.) > .01 ||
       std::abs(score.timeAt(384) - 1500.) > .01 ||
       std::abs(score.tickAt(1500.) - 384.) > .01)
     throw std::runtime_error("C2S duration and inverse tempo mapping");

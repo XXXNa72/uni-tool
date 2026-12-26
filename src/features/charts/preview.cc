@@ -41,6 +41,11 @@ QString bpmText(double bpm) {
   if (text.endsWith('.')) text.chop(1);
   return text;
 }
+QString divisionText(const Onset& onset) {
+  if (!onset.numerator) return QStringLiteral("0");
+  return QString::number(onset.numerator) + '/' +
+         QString::number(onset.denominator);
+}
 QString stamp(double milliseconds) {
   const int t = std::max(0, qRound(milliseconds));
   return QString("%1:%2.%3")
@@ -50,6 +55,7 @@ QString stamp(double milliseconds) {
 }
 struct Options {
   bool show = true;
+  bool divisions = true;
   int columns = 0;
   std::array<bool, 3> enabled{true, true, true};
   TimingLimits limits = defaultLimits;
@@ -69,6 +75,7 @@ struct Options {
     try {
       Ini ini{readText(path, 4096)};
       show = ini.get("view", "windows", "1") != "0";
+      divisions = ini.get("view", "divisions", "1") != "0";
       auto col = ini.get("view", "columns", "0");
       if (col == "12" || col == "6" || col == "3") columns = std::stoi(col);
       for (int i = 0; i < 3; ++i)
@@ -84,6 +91,7 @@ struct Options {
   void save(const Path& path) const {
     Ini ini;
     ini.set("view", "windows", show ? "1" : "0");
+    ini.set("view", "divisions", divisions ? "1" : "0");
     ini.set("view", "columns", std::to_string(columns));
     for (int i = 0; i < 3; ++i) {
       ini.set("view", "grade" + std::to_string(i), enabled[i] ? "1" : "0");
@@ -116,6 +124,7 @@ class ScoreView final : public QAbstractScrollArea {
   QPixmap cache;
   std::vector<JudgmentBand> bands;
   int firstTick = 0, perStrip = 0, count = 0, visible = 0;
+  double gutter = 0;
   double current = 0;
   std::vector<Strip> strips;
   bool dragging = false;
@@ -135,7 +144,10 @@ class ScoreView final : public QAbstractScrollArea {
     slider->setPageStep(visible);
     slider->setRange(0, count - visible);
     const double pitch = available / visible;
-    const double gap = std::min(pitch * .30, 16.);
+    // Keep the lane geometry fixed when the labels are toggled. At overview
+    // scale the track takes priority and exact values remain available on hover.
+    gutter = pitch >= 160 ? 38 : pitch >= 68 ? 32 : 0;
+    const double gap = gutter ? 5. : std::min(pitch * .30, 16.);
     const double h = std::max(10., viewport()->height() - 45.);
     const double bottom = viewport()->height() - 23.;
     strips.clear();
@@ -153,11 +165,58 @@ class ScoreView final : public QAbstractScrollArea {
       b = std::max(a + .001, b);
       double height = h * std::clamp((b - a) / typical, .15, 1.);
       strips.push_back({start, end, a, b,
-                        QRectF(6 + c * pitch + gap / 2, bottom - height,
-                               pitch - gap, height)});
+                        QRectF(6 + c * pitch + gap / 2 + gutter, bottom - height,
+                               pitch - gap - gutter, height)});
     }
   }
   double typical = 1;
+  void drawDivisions(QPainter& p, const Strip& s) const {
+    if (!opt.divisions || !gutter) return;
+    p.save();
+    const double edge = s.rect.left();
+    p.fillRect(QRectF(edge - gutter, s.rect.top(), gutter, s.rect.height()),
+               QColor("#141e30"));
+    auto font = p.font();
+    font.setPixelSize(gutter >= 38 ? 11 : 10);
+    font.setWeight(QFont::DemiBold);
+    p.setFont(font);
+    const auto metrics = p.fontMetrics();
+    const double height = metrics.height();
+    // Font line height includes space for accents and descenders. Only the
+    // digits need clearance here, especially on consecutive sixteenths.
+    const double spacing = metrics.tightBoundingRect("0123456789").height() + 2.;
+    double previous = s.rect.bottom() + spacing;
+    auto it = std::ranges::lower_bound(chart.onsets, s.begin, {}, &Onset::ms);
+    for (; it != chart.onsets.end() && it->ms < s.end; ++it) {
+      const double y = s.y(it->ms);
+      const auto d = it->denominator;
+      const QColor color(d <= 4 ? "#f1f5ff" : d == 8 ? "#89d7ff"
+                         : d == 16 ? "#ccb2ff" : "#ffd18c");
+      p.fillRect(QRectF(edge - 3, y - .6, 3, 1.2), color);
+      if (previous - y < spacing) continue;
+      const auto text = divisionText(*it);
+      if (metrics.horizontalAdvance(text) > gutter - 3) continue;
+      p.setPen(color);
+      p.drawText(QRectF(edge - gutter, y - height / 2, gutter - 3, height),
+                 Qt::AlignCenter, text);
+      previous = y;
+    }
+    p.restore();
+  }
+  const Onset* nearestOnset(double ms, const Strip* strip) const {
+    auto it = std::ranges::lower_bound(chart.onsets, ms, {}, &Onset::ms);
+    // A judgment band can cross a column boundary. For the label gutter,
+    // however, only consider the onsets drawn in this column.
+    const Onset* best = nullptr;
+    auto consider = [&](const Onset& onset) {
+      if (strip && (onset.ms < strip->begin || onset.ms >= strip->end)) return;
+      if (!best || std::abs(onset.ms - ms) < std::abs(best->ms - ms))
+        best = &onset;
+    };
+    if (it != chart.onsets.end()) consider(*it);
+    if (it != chart.onsets.begin()) consider(*std::prev(it));
+    return best;
+  }
   void guide(QPainter& p, const Strip& s, int index) {
     auto rect = s.rect;
     p.fillRect(rect, QColor("#1c2639"));
@@ -394,6 +453,7 @@ class ScoreView final : public QAbstractScrollArea {
     int index = horizontalScrollBar()->value();
     for (auto& s : strips) {
       guide(p, s, index++);
+      drawDivisions(p, s);
       p.save();
       p.setClipRect(s.rect);
       std::vector<const ChartNote*> nearby;
@@ -426,6 +486,13 @@ class ScoreView final : public QAbstractScrollArea {
   }
   void choose(QPointF pt) {
     for (auto& s : strips) {
+      if (opt.divisions && pt.x() >= s.rect.left() - gutter &&
+          pt.x() < s.rect.left()) {
+        const auto* onset = nearestOnset(s.time(pt.y()), &s);
+        if (onset && seek && std::abs(s.y(onset->ms) - pt.y()) <= 7)
+          seek(onset->ms);
+        return;
+      }
       if (pt.x() < s.rect.left() - 2 || pt.x() > s.rect.right() + 2) continue;
       if (seek) seek(std::clamp(s.time(pt.y()), s.begin, s.end));
       return;
@@ -482,22 +549,31 @@ class ScoreView final : public QAbstractScrollArea {
     }
     for (auto& s : strips) {
       auto pt = e->position();
-      if (!s.rect.contains(pt)) continue;
+      if (!s.rect.adjusted(opt.divisions ? -gutter : 0, 0, 0, 0).contains(pt))
+        continue;
       double ms = s.time(pt.y());
       const QString at = stamp(ms) + "  ·  BPM " + bpmText(chart.bpmAt(ms));
       auto hint = at;
       double nearest = opt.limits.back() + 1;
       int tier = 3;
+      double target = ms;
       forBands(s, ms, ms, [&](int grade, double center, const QRectF& rect) {
         if (!rect.contains(pt)) return;
         const double dt = ms - center, distance = std::abs(dt);
         if (distance > nearest || (distance == nearest && grade >= tier))
           return;
         tier = grade;
+        target = center;
         nearest = distance;
         hint = at + "  ·  " + QString(grades[tier]) + "  " +
                (dt < 0 ? "−" : "+") + QString::number(nearest, 'f', 1) + " ms";
       });
+      if (opt.divisions) {
+        const auto* onset = nearestOnset(target, tier == 3 ? &s : nullptr);
+        if (onset && (tier != 3 || std::abs(s.y(onset->ms) - pt.y()) <= 7))
+          hint += QString("\n落点 %1  ·  小节位置 %2")
+                      .arg(stamp(onset->ms), divisionText(*onset));
+      }
       QToolTip::showText(e->globalPosition().toPoint(), hint, viewport());
       return;
     }
@@ -673,13 +749,13 @@ class Preview final : public QDialog {
     if (chart.onsets.empty()) return;
     stop();
     if (dir > 0) {
-      auto it = std::upper_bound(chart.onsets.begin(), chart.onsets.end(),
-                                 current + .5);
-      setTime(it == chart.onsets.end() ? chart.lastMs : *it);
+      auto it =
+          std::ranges::upper_bound(chart.onsets, current + .5, {}, &Onset::ms);
+      setTime(it == chart.onsets.end() ? chart.lastMs : it->ms);
     } else {
-      auto it = std::lower_bound(chart.onsets.begin(), chart.onsets.end(),
-                                 current - .5);
-      setTime(it == chart.onsets.begin() ? 0 : *std::prev(it));
+      auto it =
+          std::ranges::lower_bound(chart.onsets, current - .5, {}, &Onset::ms);
+      setTime(it == chart.onsets.begin() ? 0 : std::prev(it)->ms);
     }
   }
   void scale(int columns) {
@@ -896,6 +972,8 @@ QDoubleSpinBox:focus {border-color:palette(highlight);}
       updateLegend();
     });
     show->setObjectName("showWindows");
+    show->setToolTip("前后两键占用相同轨道时，判定区间以两键的时间中点为界。\n"
+                     "红、绿色带整键缩短，金色只缩短重叠部分。");
     actions->addWidget(show);
     actions->addStretch();
     for (int i = 0; i < 3; ++i) {
@@ -962,11 +1040,26 @@ QDoubleSpinBox:focus {border-color:palette(highlight);}
     view->zoom = [this] { scale(opt.columns ? 0 : 6); };
     auto legendText = row();
     legendText->addWidget(
-        label("从左到右分栏，每栏从下往上读。点击定位，双击切换全曲与细节。",
+        label("每栏从下往上读。点击定位，双击切换全曲与细节。",
               "muted"));
     legendText->addStretch();
-    legendText->addWidget(
-        label("纵连按时间中点裁切，金色只裁重叠部分。", "muted"));
+    auto divisionHint = label("分栏显示分数，悬停查看分度", "muted");
+    divisionHint->setVisible(opt.divisions);
+    legendText->addWidget(divisionHint);
+    legendText->addWidget(label("音符分度", "bold"));
+    auto divisions = new Toggle(
+        "音符分度", opt.divisions, [this, divisionHint](bool on) {
+          opt.divisions = on;
+          divisionHint->setVisible(on);
+          modified = true;
+          view->invalidate();
+          QToolTip::hideText();
+        });
+    divisions->setObjectName("showDivisions");
+    divisions->setToolTip("分数表示音符在当前小节中的位置，小节起点为 0。\n"
+                          "例如 4/4 拍的第 2 拍为 1/4，第 4 拍为 3/4。\n"
+                          "同押共用一个标记。全曲或密集处可悬停查看分度。");
+    legendText->addWidget(divisions);
     body->addLayout(legendText);
     timeline = new Overview(chart);
     body->addWidget(timeline);
@@ -987,6 +1080,7 @@ QDoubleSpinBox:focus {border-color:palette(highlight);}
     controls->addWidget(timeLabel, 1);
     auto rate = new FilterBox;
     rate->setAccessibleName("预览速度");
+    rate->setToolTip("调整预览线的移动速度，不改变谱面 BPM 和判定区间。");
     rate->setObjectName("rate");
     for (double mul : {.25, .5, .75, 1., 1.25, 1.5, 2.})
       rate->addItem(QString::number(mul) + " ×", mul);

@@ -4,6 +4,7 @@
 #include <tuple>
 #include <limits>
 #include <iterator>
+#include <numeric>
 #include <span>
 
 namespace chu {
@@ -234,8 +235,8 @@ Chart Chart::parse(std::string_view text) {
     }
     maxEnd = std::max(maxEnd, n.end);
     if (n.kind == Kind::AirLine) continue;
-    if (n.head) out.onsets.push_back(n.ms);
-    if (n.tail && n.end > n.start) out.onsets.push_back(n.endMs);
+    if (n.head) out.onsets.push_back({n.start, n.ms});
+    if (n.tail && n.end > n.start) out.onsets.push_back({n.end, n.endMs});
   }
   out.firstTick =
       first >= 0 && first <= maxEnd ? first : out.notes.front().start;
@@ -245,14 +246,27 @@ Chart Chart::parse(std::string_view text) {
   if (!std::isfinite(out.lastMs) || out.lastMs > 7200000 ||
       out.lastMs < out.firstMs)
     fail(L"谱面时长异常。");
-  std::ranges::sort(out.onsets);
-  for (double pos : out.onsets) {
-    auto bin = int(std::clamp(pos / (out.lastMs + 1000), 0., .9999) *
+  std::ranges::sort(out.onsets, {}, &Onset::tick);
+  for (const auto& onset : out.onsets) {
+    auto bin = int(std::clamp(onset.ms / (out.lastMs + 1000), 0., .9999) *
                    out.density.size());
     ++out.density[bin];
   }
-  out.onsets.erase(std::unique(out.onsets.begin(), out.onsets.end()),
-                   out.onsets.end());
+  const auto duplicates = std::ranges::unique(out.onsets, {}, &Onset::tick);
+  out.onsets.erase(duplicates.begin(), duplicates.end());
+  auto meter = out.meters.begin();
+  for (auto& onset : out.onsets) {
+    while (std::next(meter) != out.meters.end() &&
+           std::next(meter)->tick <= onset.tick)
+      ++meter;
+    // Scale both lengths by the beat unit so even fractional ticks per
+    // measure stay exact. Each meter change starts a new measure.
+    const auto bar = int64_t(out.resolution) * meter->beats;
+    const auto offset = int64_t(onset.tick - meter->tick) * meter->unit % bar;
+    const auto divisor = std::gcd(offset, bar);
+    onset.numerator = int(offset / divisor);
+    onset.denominator = int(bar / divisor);
+  }
   return out;
 }
 

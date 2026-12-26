@@ -32,6 +32,13 @@ struct Tempo {
 struct Meter {
   int tick = 0, unit = 4, beats = 4;
 };
+// One playable time, shared by simultaneous heads and long-note ends.
+struct Onset {
+  int tick;
+  double ms;
+  // Reduced fraction of the current measure, starting at 0/1.
+  int numerator = 0, denominator = 1;
+};
 using TimingLimits = std::array<double, 3>;
 inline constexpr TimingLimits defaultLimits{100. / 3, 200. / 3, 100.};
 
@@ -53,7 +60,7 @@ struct Chart {
   std::vector<Tempo> tempos;
   std::vector<Meter> meters;
   std::vector<ChartNote> notes;
-  std::vector<double> onsets;
+  std::vector<Onset> onsets;
   std::array<int, 160> density{};
   double timeAt(double tick) const;
   double tickAt(double ms) const;
