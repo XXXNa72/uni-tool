@@ -14,9 +14,9 @@ namespace chu {
 using namespace ui;
 namespace {
 const QString pages[] = {"首页",   "模组管理", "机台设置", "乐曲库",
-                         "扩展包", "资源解锁", "游戏截图", "备份与恢复"};
+                         "扩展包", "资源解锁", "游戏截图", "玩家成绩", "备份与恢复"};
 const int icons[] = {0xe80f, 0xe8f1, 0xe713, 0xe8d6,
-                     0xe7b8, 0xe785, 0xeb9f, 0xe81c};
+                     0xe7b8, 0xe785, 0xeb9f, 0xe735, 0xe81c};
 static_assert(std::size(pages) == PageCount && std::size(icons) == PageCount);
 S preference(Path path) {
   try {
@@ -40,11 +40,12 @@ QIcon appIcon() {
   return result;
 }
 }  // namespace
-Window::Window(Path base, MoveToTrash trash)
+Window::Window(Path base, MoveToTrash trash, rin::Transport transport)
     : local(std::move(base)),
       moveToTrash(std::move(trash)),
       resultCapture([this](Path path) { resultSaved(std::move(path)); },
-                    [this](QImage& frame) { runtimeHost.paintResult(frame); }) {
+                    [this](QImage& frame) { runtimeHost.paintResult(frame); }),
+      rinTransport(std::move(transport)) {
   if (!moveToTrash)
     moveToTrash = [](const Path& p) { return QFile::moveToTrash(q(p.wstring())); };
   root = wide(preference(local / L"root.txt"));
@@ -310,7 +311,7 @@ void Window::navigate(Page p) {
         icons[i], 18,
         QApplication::palette().color(i == p ? QPalette::Link
                                              : QPalette::PlaceholderText)));
-    nav[i]->setEnabled(data != nullptr || i == 0);
+    nav[i]->setEnabled(data != nullptr || i == Home || i == Scores);
   }
   if (auto old = scroll->takeWidget()) {
     old->hide();
@@ -321,7 +322,9 @@ void Window::navigate(Page p) {
   content->setContentsMargins(24, 20, 24, 22);
   updateStatus();
   try {
-    if (!data) {
+    if (p == Scores) {
+      scores();
+    } else if (!data) {
       if (loading.valid()) {
         section("正在读取游戏目录", "正在检查本地文件并建立乐曲索引…");
         auto actions = row();
@@ -376,6 +379,7 @@ void Window::navigate(Page p) {
         case History:
           history();
           break;
+        case Scores:
         case PageCount:
           break;
       }

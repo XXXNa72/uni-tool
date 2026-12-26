@@ -34,6 +34,7 @@ void iniTests();
 void musicKeyTests();
 void constantTests();
 void resultTests();
+void rinTests();
 void galleryTests();
 void screenshotDeleteTests();
 void backupCleanupTests();

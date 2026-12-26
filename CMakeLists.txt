@@ -31,6 +31,8 @@ set(chu_sources
     src/features/mods/mod_panel.cc
     src/features/mods/mods.cc
     src/features/mods/patches.cc
+    src/features/scores/rin.cc
+    src/features/scores/scores.cc
     src/features/settings/config.cc
     src/features/settings/driver.cc
     src/features/unlock/panel.cc
@@ -57,6 +59,7 @@ set(chu_tests_sources
     tests/unit/config_test.cc
     tests/unit/constants_test.cc
     tests/unit/results_test.cc
+    tests/unit/rin_test.cc
 )
 set(runtime_dll "${CMAKE_SOURCE_DIR}/build/runtime/CHURuntime.dll")
 find_program(CHU_PS NAMES pwsh powershell REQUIRED)
@@ -89,7 +92,7 @@ target_include_directories(chu PUBLIC src)
 target_compile_features(chu PUBLIC cxx_std_20)
 target_compile_options(chu PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/Zc:__cplusplus>")
 target_compile_definitions(chu PUBLIC QT_NO_KEYWORDS UNICODE _UNICODE NOMINMAX _WIN32_WINNT=0x0A00)
-target_link_libraries(chu PUBLIC Qt6::Widgets user32 gdi32 shell32 comdlg32 ole32 uuid bcrypt ws2_32 xmllite shlwapi)
+target_link_libraries(chu PUBLIC Qt6::Widgets user32 gdi32 shell32 comdlg32 ole32 uuid bcrypt ws2_32 xmllite shlwapi winhttp)
 add_executable(uni-tool WIN32 src/app/main.cc resources/windows/app.rc)
 set(gui_targets uni-tool)
 if(BUILD_TESTING)

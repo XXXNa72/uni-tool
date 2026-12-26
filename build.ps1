@@ -31,7 +31,7 @@ function Get-ProjectSources([string] $ListName) {
 }
 $files = @(Get-ProjectSources 'chu_sources')
 $obj = $files | ForEach-Object { Join-Path 'build' ([IO.Path]::GetFileNameWithoutExtension($_)+'.obj') }
-$libs=@('build\app.res','Qt6Core.lib','Qt6Gui.lib','Qt6Widgets.lib','user32.lib','gdi32.lib','shell32.lib','comdlg32.lib','ole32.lib','uuid.lib','bcrypt.lib','ws2_32.lib','xmllite.lib','shlwapi.lib')
+$libs=@('build\app.res','Qt6Core.lib','Qt6Gui.lib','Qt6Widgets.lib','user32.lib','gdi32.lib','shell32.lib','comdlg32.lib','ole32.lib','uuid.lib','bcrypt.lib','ws2_32.lib','xmllite.lib','shlwapi.lib','winhttp.lib')
 cl.exe @flags @files src\app\main.cc /Fe:build\uni-tool.exe /link @libs /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /MANIFEST:NO
 if ($LASTEXITCODE) {throw 'Build failed'}
 if($Test) {

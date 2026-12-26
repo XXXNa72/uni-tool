@@ -15,6 +15,7 @@
 #include "features/audio/music_cue.h"
 #include "features/capture/results.h"
 #include "features/mods/mod_host.h"
+#include "features/scores/rin.h"
 #include "ui/async_task.h"
 
 class QSystemTrayIcon;
@@ -56,6 +57,7 @@ enum Page {
   Packages,
   Resources,
   Gallery,
+  Scores,
   History,
   PageCount
 };
@@ -65,7 +67,8 @@ QString configDiff(const Game& g, const Ini& pending);
 class Window : public QWidget {
  public:
   using MoveToTrash = std::function<bool(const Path&)>;
-  explicit Window(Path base, MoveToTrash trash = {});
+  explicit Window(Path base, MoveToTrash trash = {},
+                  rin::Transport transport = rin::send);
   void enableTray();
   void refresh();
   void finish();
@@ -107,6 +110,13 @@ class Window : public QWidget {
   void packages();
   void resources();
   void gallery();
+  void scores();
+  void runRin(QString message, std::function<rin::Session(const rin::Client&)> work);
+  void queryRin(size_t index);
+  rin::Transport rinTransport;
+  rin::Session rinSession;
+  ui::AsyncTask<rin::Session> rinTask;
+  QString rinMessage;
   using PhotoSelection = std::map<Path, QString>;
   PhotoSelection selectedPhotos;
   bool deletingPhotos = false;
